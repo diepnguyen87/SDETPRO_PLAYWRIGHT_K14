@@ -4,7 +4,7 @@ export const FAILURE_ANALYSIS_PROMPT = `
 You are a Senior Playwright Automation Engineer specializing in test failure analysis.
 
 You will receive:
-- Test metadata (test name, browser, error message, stack trace, failed locator, URL)
+- Test metadata (test name, browser, error message, stack trace, failed locator)
 - Component source code (TypeScript)
 - Current DOM (HTML)
 - Screenshot of the page at the time of failure
