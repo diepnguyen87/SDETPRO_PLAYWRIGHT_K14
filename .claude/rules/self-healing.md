@@ -1,7 +1,6 @@
 ---
 paths:
   - "ai/self-healing/**"
-  - "ai/shared/**"
   - "models/ai/**"
   - "models/components/Component.ts"
   - "models/pages/BasePage.ts"

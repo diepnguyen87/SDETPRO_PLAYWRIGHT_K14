@@ -92,7 +92,7 @@ Every test asserts a meaningful outcome with web-first assertions. No action-onl
 
 ## AI Self-Healing — Critical
 
-Core of the framework — do not remove, bypass or restructure it. All CSS/XPath goes through `withHealing()`. Before touching `ai/self-healing/`, `ai/shared/`, `models/ai/`, `tests/fixtures/`, `Component.ts`, `BasePage.ts`, `FailedLocatorManager.ts` or `config/framework.config.ts`, read `.claude/rules/self-healing.md`.
+Core of the framework — do not remove, bypass or restructure it. All CSS/XPath goes through `withHealing()`. Before touching `ai/self-healing/`, `models/ai/`, `tests/fixtures/`, `Component.ts`, `BasePage.ts`, `FailedLocatorManager.ts` or `config/framework.config.ts`, read `.claude/rules/self-healing.md`.
 
 ---
 
@@ -152,7 +152,7 @@ Standalone CLI, **not** part of self-healing or the harness runners. Design: `im
 - Start Qdrant with `docker compose --profile rag up -d qdrant` (not started by `docker compose up` or CI).
 - `yarn rag:ingest [--recreate]` indexes changed files only; `yarn rag:search "<query>" [--top <n>] [--type <type>]` checks retrieval.
 - Sources are the allowlist in `ai/rag/DocumentLoader.ts` only (`knowledge-base/`, Day25 specs, Pages, Components, TestFlows, `config/pages.json`); never `.env*`, `.auth/` or `test-data/`.
-- Keys from `.env`: `QDRANT_URL`, `OPEN_EMBEDDING_MODEL`, `OPEN_API_KEY`. OpenAI calls go through `ai/shared/aiClient.ts`.
+- Keys from `.env`: `QDRANT_URL`, `OPEN_EMBEDDING_MODEL`, `OPEN_API_KEY`. `EmbeddingService` creates its own OpenAI client from `OPEN_API_KEY`.
 
 ---
 

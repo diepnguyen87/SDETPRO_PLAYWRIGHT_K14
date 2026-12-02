@@ -1,13 +1,18 @@
 import "dotenv/config";
 import fs from "fs";
 import path from "path";
-import { client } from "../shared/aiClient.js";
+import OpenAI from "openai";
 import { frameworkConfig } from "../../config/framework.config.js";
 import { FailureAnalysis } from "../../models/ai/AIAnalysis.js";
 import { Metadata } from "./Metadata.js";
 import { buildPrompt } from "./promptBuilder.js";
 import { FAILURE_ANALYSIS_PROMPT as FAILURE_ANALYSIS_PROMPT } from "./prompts/FailureAnalysisPrompt.js";
 import MarkdownReport from "./MarkdownReport.js";
+
+if (!process.env.OPEN_API_KEY) {
+    throw new Error("OPEN_API_KEY is missing from .env");
+}
+const client = new OpenAI({ apiKey: process.env.OPEN_API_KEY });
 
 const analysisModel = process.env.OPEN_ANALYSIS_MODEL;
 if (!analysisModel) {
