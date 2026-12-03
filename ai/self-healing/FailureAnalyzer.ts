@@ -2,6 +2,7 @@ import "dotenv/config";
 import fs from "fs";
 import path from "path";
 import OpenAI from "openai";
+import type { ReasoningEffort } from "openai/resources/shared";
 import { frameworkConfig } from "../../config/framework.config.js";
 import { FailureAnalysis } from "../../models/ai/AIAnalysis.js";
 import { Metadata } from "./Metadata.js";
@@ -18,6 +19,8 @@ const analysisModel = process.env.OPEN_ANALYSIS_MODEL;
 if (!analysisModel) {
     throw new Error("OPEN_ANALYSIS_MODEL is missing from .env");
 }
+
+const analysisReasoningEffort = (process.env.OPEN_ANALYSIS_REASONING_EFFORT || "medium") as ReasoningEffort;
 
 export default class FailureAnalyzer {
 
@@ -54,6 +57,7 @@ export default class FailureAnalyzer {
 
         const response = await client.responses.create({
             model: analysisModel,
+            reasoning: { effort: analysisReasoningEffort },
             input: [
                 {
                     role: "system",

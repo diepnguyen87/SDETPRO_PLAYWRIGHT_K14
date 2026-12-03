@@ -182,7 +182,8 @@ retryCount:           number
 - `HealingEngine` is the **single** healing orchestrator — never add healing workflow logic
   to `Component.ts`, `base.ts`, or any other class.
 - `AIResponseValidator` gates on `patchConfidence ≥ 80` — do not lower this threshold.
-- Do not change `OPEN_ANALYSIS_MODEL` in `.env` (currently `gpt-5-mini`) or the system prompt in
+- Do not change `OPEN_ANALYSIS_MODEL` in `.env` (currently `gpt-5-mini`), `OPEN_ANALYSIS_REASONING_EFFORT`
+  (optional, defaults to `medium` in `FailureAnalyzer`) or the system prompt in
   `ai/self-healing/prompts/FailureAnalysisPrompt.ts` without explicit instruction.
 - All artifact folder and file names must come from `config/framework.config.ts` — never
   hardcode paths.

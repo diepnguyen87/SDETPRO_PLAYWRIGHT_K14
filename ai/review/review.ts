@@ -1,6 +1,7 @@
 import "dotenv/config";
 
 import OpenAI from "openai";
+import type { ReasoningEffort } from "openai/resources/shared";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -526,9 +527,11 @@ async function runReview(): Promise<void> {
         apiKey: process.env.OPEN_API_KEY,
     });
     const model = process.env.OPEN_REVIEW_MODEL!;
+    const reasoningEffort = (process.env.OPEN_REVIEW_REASONING_EFFORT || "medium") as ReasoningEffort;
 
     const response = await client.responses.create({
         model,
+        reasoning: { effort: reasoningEffort },
         instructions: MODE === "code" ? buildCodeReviewInstructions() : buildReviewInstructions(),
         input: projectContext,
         text: {

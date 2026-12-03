@@ -76,7 +76,7 @@ Test Spec → TestFlow → Page Object → Component Object
 - Env data: `test-data/{env}/*.json`. Shared types: `test-data/model/`. Page registry is config: `config/pages.json`.
 - Read data only via `test-data/TestDataProvider.ts` (`testData.login`, …). New file → add under `test-data/sit/` and register in `sitData` (UAT only when activated).
 - Never import env JSON directly, use `require()`, or hardcode data, credentials, emails, card numbers, addresses or API keys.
-- `OPEN_API_KEY`, `OPEN_ANALYSIS_MODEL`, `OPEN_REVIEW_MODEL` come from `.env` only.
+- `OPEN_API_KEY`, `OPEN_ANALYSIS_MODEL`, `OPEN_REVIEW_MODEL` come from `.env` only; so do the optional `OPEN_ANALYSIS_REASONING_EFFORT` / `OPEN_REVIEW_REASONING_EFFORT` (default `medium`).
 
 ## Fixtures & Tags
 
@@ -137,7 +137,7 @@ Hooks: PostToolUse runs `tsc` + `arch-check` on each edited `.ts`. PreToolUse (`
 
 ### AI Review (`ai/review/review.ts`)
 
-Standalone CLI, **not** part of self-healing — never wire it into `HealingEngine`, `Component` or fixtures. Model/key from `.env` (`OPEN_REVIEW_MODEL`, `OPEN_API_KEY`).
+Standalone CLI, **not** part of self-healing — never wire it into `HealingEngine`, `Component` or fixtures. Model/key from `.env` (`OPEN_REVIEW_MODEL`, `OPEN_API_KEY`, optional `OPEN_REVIEW_REASONING_EFFORT`, default `medium`).
 
 - **Plan mode:** `yarn ai:review implementation-plans/<topic>.md [--dry-run]`. Sends the plan, `CLAUDE.md`, matching `.claude/rules/` file, the requirement and Relevant Files. Human `→ A:` answers to Open Questions are binding. Output `implementation-review/<plan>.plan.json|md`: `verdict` + findings `F<n>` (schema `ai/review/ReviewSchema.ts`); answer each as `- F<n> Accepted|Rejected: ...` in Review Resolution.
 - **Code mode:** `yarn ai:review <plan> --mode code [--base <rev>|<from>..<to>]` on a `Status: Implemented` plan. Sends the diff, changed files and the cited test result (fails on empty diff / missing result). Findings `C<n>` → `implementation-review/<plan>.code.json|md`; answer in `## Code Review Resolution`.
