@@ -24,6 +24,7 @@ export default class Component {
         try {
             return await action(locator);
         } catch (e) {
+            let result;
             try {
                 const context = await ComponentFailureCollector.collect(
                     {
@@ -35,12 +36,12 @@ export default class Component {
                     selectorStr,
                     e
                 );
-                const result = await HealingEngine.handle(context, this.testInfo);
-                if (result.status === "HEALED") throw new SelfHealingSuccess();
+                result = await HealingEngine.handle(context, this.testInfo);
             } catch (healingError) {
-                if (healingError instanceof SelfHealingSuccess) throw healingError;
                 console.error("[Component] Healing engine error:", healingError);
+                throw e;
             }
+            if (result.status === "HEALED") throw new SelfHealingSuccess();
             throw e;
         }
     }
