@@ -52,8 +52,9 @@ function withSelfHealingGuard(fn: TestBody): TestBody {
             }
 
             // Only route expect() assertion failures — action errors are
-            // already handled (and optionally healed) by withHealing()
-            if (AssertionFailureCollector.isAssertionError(error)) {
+            // already handled (and optionally healed) by withHealing() —
+            // and not in a healing rerun process
+            if (AssertionFailureCollector.isAssertionError(error) && !HealingEngine.isRerunProcess()) {
                 let result: HealingResult | null = null;
                 try {
                     const failureContext = await AssertionFailureCollector.collect(error, page, testInfo);

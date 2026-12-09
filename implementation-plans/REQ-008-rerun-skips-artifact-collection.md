@@ -1,6 +1,6 @@
 # Implementation Plan: Healing Rerun Does Not Overwrite the Parent's Artifacts
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-008-rerun-skips-artifact-collection.md
 
 ## Objective
@@ -123,11 +123,50 @@ OpenAI plan review: `implementation-review/REQ-008-rerun-skips-artifact-collecti
 
 ## Implementation Notes
 
+Implemented in an interactive session. Changed: `ai/self-healing/HealingEngine.ts` (new `isRerunProcess()`; `handle()` untouched), `models/components/Component.ts` (first statement of the outer `catch`, after commit `9f63579` restructured the block — the check sits before `let result;`), `tests/fixtures/base.ts` (assertion branch condition + comment), `.claude/rules/self-healing.md` (Entry Points 1 and 2, Lifecycle intro + rerun guard, Outcome Handling row, two reworded rules + new "Never collect artifacts in a healing rerun process" rule).
+
+Deviations:
+- D1: Logs and the pre-run copy of `BillingAddressComponent.ts` were written to the session scratchpad (`…/scratchpad/req008-*.log`, `req008-billing.pre.ts`) instead of `/tmp/` (session rule: temporary files go to the scratchpad). Still outside the repo.
+
+Gates (after the final change, breakage restored):
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:check-arch` (changed files) — PASSED.
+- `yarn harness:check-scope implementation-plans/REQ-008-rerun-skips-artifact-collection.md` — PASSED (4 changed files).
+- `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files (no probe spec).
+- Step 3: `isRerunProcess` — definition in `HealingEngine.ts`, one call in `Component.ts`, one in `base.ts`; `git diff -- ai/self-healing/HealingEngine.ts` shows only the added method.
+
+Tests:
+- Step 4: `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed (1.5m), `harness-results/tests/2026-12-08T03-23-59-918Z.json`.
+- AC1 (step 5, `firstNameInputSel` broken, `HEALING_RERUN=true`): exit 1, `TimeoutError: locator.fill` waiting for `#BillingNewAddress_FirstNameX`; `artifacts/` absent after `harness:clean`; no `[HealingEngine] Skipping` / `[Component] Healing engine error` in the log.
+- AC2 (step 6, probe spec, `HEALING_RERUN=true`): exit 1, `expect(received).toBe(expected)`; `artifacts/Desktop Chromium/Req008_assertion_probe` absent; no `[HealingEngine] Skipping` / `[base.ts] Assertion healing` in the log.
+- AC3 (step 7): `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts` — 1 failed as expected (firstName broken), `harness-results/tests/2026-12-08T03-26-30-011Z.json`; folder holds `component.ts`, `dom.html`, `metadata.json`, `screenshot.png`, `failedLocator` `#BillingNewAddress_FirstNameX`. Probe with `SELF_HEALING_DISABLED=true`: exit 1, `Skipping — self-healing disabled for this run.` once, folder with the 4 files, `failedLocator` `""`. Probe spec deleted.
+- E1 (step 8, healing on, only firstName broken): command start 2026-12-08T03:27:12Z — exit 0, `1 passed (1.0m)`, child `1 passed (24.2s)`, `Rerun passed.`, `[HealingEngine] HEALED on attempt 1 | #BillingNewAddress_FirstNameX → #BillingNewAddress_FirstName`; `summary.json` `run.startedAt` 2026-12-08T03:27:13.679Z, test `passed` / `HEALED`. Restored from git, `.bak` deleted.
+- AC4, E2, E3 (step 9, healing on, firstName + lastName broken): command start 2026-12-08T03:28:26Z — exit 1. E2: `Patch/rerun failed on attempt 1/1: Rerun failed with exit code 1`, `Source restored from backup.`, `summary.json` `failed` / `FAILED`, `cmp` with the pre-run copy exit 0. AC4: `metadata.json` `failedLocator` `#BillingNewAddress_FirstNameX`, `timestamp` 2026-12-08T03:28:46.656Z; mtimes `metadata.json` / `component.ts` / `dom.html` / `screenshot.png` 1796700526 ≤ `ai-response.json` 1796700535 (AI proposed `firstNameInputSel`); `cmp component.ts BillingAddressComponent.ts` exit 0. E3: child output after `Rerunning test:` contains `waiting for locator('#opc-billing').locator('#BillingNewAddress_LastNameX')`; no `[Component] Healing engine error` / `[HealingEngine] Skipping`. Restored from git, `.bak` deleted.
+- Final run (C1, clean tree, no local breakage): `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-09T01-11-28-817Z.json`.
+
 ## Human Code Review Notes
 
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-008-rerun-skips-artifact-collection.code.json`, verdict `APPROVE_WITH_CHANGES` (REQUIRED_FIX 1).
+- C1 Accepted: no code change needed — the cited result was the intentional failing AC3 run (`firstNameInputSel` broken). Re-ran the Day25 specs on the clean tree (`git diff HEAD -- models/components/checkout/` empty) with self-healing off: 4 passed, `harness-results/tests/2026-12-09T01-11-28-817Z.json`, now the last cited run in Implementation Notes.
+
 ## Commit Message
+
+```text
+Implement REQ-008: healing rerun keeps the parent's artifacts
+
+- HealingEngine.isRerunProcess(): true when HEALING_RERUN=true (the
+  rerun child spawned by TestRerunner); handle() guards unchanged.
+- Component.withHealing() and the base.ts assertion branch re-throw
+  the original error in a rerun process before collecting artifacts,
+  so a failed rerun no longer overwrites metadata.json, component.ts,
+  dom.html and screenshot.png with the patched source's state.
+- .claude/rules/self-healing.md: documents the check in both entry
+  points and adds "never collect artifacts in a healing rerun".
+
+OpenAI code review: APPROVE_WITH_CHANGES, C1 accepted. 4 Day25 passed.
+```
 
 ## Relevant Files
 

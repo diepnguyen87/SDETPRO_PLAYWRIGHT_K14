@@ -24,12 +24,18 @@ There are two entry points into the healing pipeline:
 
 Any CSS/XPath locator action goes through `Component.withHealing(selectorStr, action)`.
 When the action fails:
+- In a healing rerun process (`HealingEngine.isRerunProcess()`, i.e. `HEALING_RERUN=true`) the original
+  error is re-thrown at once, without collecting artifacts or calling `handle()`, so the child never
+  overwrites the parent's artifact folder
 - `ComponentFailureCollector.collect()` is called to gather artifacts
 - `HealingEngine.handle()` is called with the resulting `FailureContext`
 
 **2 — Assertion Failure** (triggered from `tests/fixtures/base.ts`)
 
 When `expect()` fails and the error bubbles to the global fixture:
+- In a healing rerun process (`HealingEngine.isRerunProcess()`, i.e. `HEALING_RERUN=true`) the original
+  error is re-thrown at once, without collecting artifacts or calling `handle()`, so the child never
+  overwrites the parent's artifact folder
 - `AssertionFailureCollector.isAssertionError(error)` checks whether it is a genuine
   Playwright assertion error (detected via the `matcherResult` property)
 - If yes: `AssertionFailureCollector.collect()` is called to gather artifacts
@@ -72,14 +78,15 @@ the `isAssertionError()` guard prevents double-routing.
 ### HealingEngine Lifecycle
 
 `HealingEngine.handle(context, testInfo)` in `ai/self-healing/HealingEngine.ts` owns the full healing
-workflow. Neither `Component.ts` nor `base.ts` contains any healing logic beyond calling
-this method.
+workflow. Neither `Component.ts` nor `base.ts` contains any healing logic beyond the
+`HealingEngine.isRerunProcess()` check before collection and calling this method.
 
 On each call:
 1. **Guards** — return `SKIPPED` immediately (before lock, timeout extension and retry loop):
    - **Disabled guard** — if `SELF_HEALING_DISABLED === "true"` (set by `yarn harness:run-tests` for agent test runs),
      reason `"Self-healing disabled for this run"`
    - **Rerun guard** — if `HEALING_RERUN === "true"` (child process), reason `"Recursive healing prevented"`
+     (safety net; the callers already skip `handle()` in a rerun process via `isRerunProcess()`)
 2. **Lock** — `HealingLock.acquire(sourceFile)` — atomic cross-process file lock.
    If already locked by another worker: return `SKIPPED`.
    Stale locks older than 5 minutes are removed automatically.
@@ -152,6 +159,7 @@ retryCount:           number
 | `MANUAL`             | re-throws original action error   | re-throws original assertion error   |
 | `FAILED`             | re-throws original action error   | re-throws original assertion error   |
 | `SKIPPED`            | re-throws original action error   | re-throws original assertion error   |
+| Rerun process (`isRerunProcess()`, before collection) | re-throws original action error | re-throws original assertion error |
 
 `SelfHealingSuccess` thrown by `withHealing()` propagates to the global fixture in
 `tests/fixtures/base.ts`, which swallows it — the test exits without a failure.
@@ -180,14 +188,19 @@ retryCount:           number
   `frameworkConfig.healingTimeoutPerRetryMs`) — do not add `testInfo.setTimeout()` for healing
   in `Component.ts`, `base.ts`, or collectors.
 - `HealingEngine` is the **single** healing orchestrator — never add healing workflow logic
-  to `Component.ts`, `base.ts`, or any other class.
+  to `Component.ts`, `base.ts`, or any other class; the only check allowed in `Component.ts` /
+  `base.ts` is `HealingEngine.isRerunProcess()` before collection.
 - `AIResponseValidator` gates on `patchConfidence ≥ 80` — do not lower this threshold.
 - Do not change `OPEN_ANALYSIS_MODEL` in `.env` (currently `gpt-5-mini`), `OPEN_ANALYSIS_REASONING_EFFORT`
   (optional, defaults to `medium` in `FailureAnalyzer`) or the system prompt in
   `ai/self-healing/prompts/FailureAnalysisPrompt.ts` without explicit instruction.
 - All artifact folder and file names must come from `config/framework.config.ts` — never
   hardcode paths.
-- Artifact collection happens **before** any healing attempt — do not reorder this sequence.
+- Artifact collection happens **before** any healing attempt — do not reorder this sequence;
+  in a rerun process (`HealingEngine.isRerunProcess()`) neither runs.
+- **Never collect artifacts in a healing rerun process** — the child shares the parent's artifact
+  folder (same project and title) and would overwrite it with the patched source and its own error;
+  `/debug-failure` and the next attempt rely on the parent's files.
 - A patch must only change the failed locator — never modify surrounding code or test logic.
 - Never automatically modify assertion expected values or business logic.
 - When a self-healing patch may affect framework behavior beyond the failed locator,

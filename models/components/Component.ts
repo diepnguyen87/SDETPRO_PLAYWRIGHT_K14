@@ -24,6 +24,8 @@ export default class Component {
         try {
             return await action(locator);
         } catch (e) {
+            // Rerun child: report pass/fail only, keep the parent's artifacts
+            if (HealingEngine.isRerunProcess()) throw e;
             let result;
             try {
                 const context = await ComponentFailureCollector.collect(

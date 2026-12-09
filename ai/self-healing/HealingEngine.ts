@@ -18,6 +18,15 @@ import { Metadata } from "./Metadata.js";
 export default class HealingEngine {
 
     /**
+     * True in the healing rerun child spawned by TestRerunner (HEALING_RERUN=true).
+     * Callers skip artifact collection and handle() so the child never overwrites
+     * the parent's artifact folder.
+     */
+    public static isRerunProcess(): boolean {
+        return process.env.HEALING_RERUN === "true";
+    }
+
+    /**
      * Entry point. Receives a FailureContext collected by a collector and
      * orchestrates the full healing lifecycle.
      *
