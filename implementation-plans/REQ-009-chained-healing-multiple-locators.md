@@ -1,6 +1,6 @@
 # Implementation Plan: Chained Healing Fixes Several Broken Locators in One Test
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-009-chained-healing-multiple-locators.md
 
 ## Objective
@@ -267,11 +267,62 @@ OpenAI plan review: `implementation-review/REQ-009-chained-healing-multiple-loca
 
 ## Implementation Notes
 
+Implemented in an interactive session. Changed: `ai/self-healing/Metadata.ts` (`FailureSource`, required `failureSource` / `sourceFile` / `error`, `toMetadataPath()`), `models/ai/FailureContext.ts` (deleted, `git rm`), `models/ai/HealingResult.ts` (`HealingPatch`, `patches?`, three single fields removed), both collectors (rerun-folder override, full `Metadata`, return the folder), `ai/self-healing/TestRerunner.ts` (`run(command, artifactFolder)`, stale folder removed, `HEALING_RERUN_ARTIFACT_FOLDER`), `config/framework.config.ts` (`maxHealingRetries: 2`, `healingRerunArtifactFolderPrefix`, `healingAttemptFileSuffix`), `ai/self-healing/HealingEngine.ts` (`rerunArtifactFolder()`, `skipsCollection()`, `handle(folder, testInfo)`, chain state, `readMetadata()`, `classifyRerun()`, `archiveAnalysis()`, `restoreAll()`), `models/components/Component.ts` and `tests/fixtures/base.ts` (collection gate + `handle(folder, …)`), `models/pages/FailedLocatorManager.ts` (new fields only), `.claude/rules/self-healing.md`.
+
+Deviations:
+- D1: Chain-script case `locked` asserts `analyze()` is called **2** times, not once as in the E2 traceability row. The plan's own engine section acquires the lock of a newly touched file in step C, after validation, so attempt 2's analysis runs before the lock is tried. Behaviour otherwise as E2 (FAILED, reason names the locked file, A restored, the other worker's lock kept, A's lock released).
+- D2: The budget-exhausted `FAILED` reason ends with `; last attempt: <Patch/rerun failed: … | AI analysis failed: …>` after the planned `Max attempts (<n>) exhausted; kept patches: …; last failure: …`, so the existing reason forms (REQ-007 E2) stay visible.
+- D4: Relevant Files lists `models/ai/` instead of `models/ai/FailureContext.ts`: `harness:check-plan` rejects a listed file that no longer exists and has no marker for a deleted file (only `(new)`), while `check-scope` still needs the deletion covered. The folder entry covers the deletion; every other file in `models/ai/` was already listed or unchanged. Changing the checker is in `harness/`, outside this plan.
+- D3: The chain script and logs live in the session scratchpad (`…/scratchpad/req009-chain.mts`, `req009-*.log`, pre-run copies), as `<scratch>` in the plan.
+
+Gates (after the final change, breakages restored):
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:check-arch` (step 2 file list) — PASSED.
+- `yarn harness:check-scope implementation-plans/REQ-009-chained-healing-multiple-locators.md` — PASSED (12 changed files).
+- `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files (no probe spec).
+- Step 3 greps: `originalLocator|healedLocator` no match; `FailureContext` no match and the file is gone; 3 config matches; `skipsCollection` 1 match each in `Component.ts` / `base.ts`; `metadataName` 1 match in `HealingEngine.ts`; `FailureAnalyzer.ts` / `TestCommandBuilder.ts` / `promptBuilder.ts` unchanged; `HEALING_RERUN: "true"` 1 match in `TestRerunner.ts`.
+
+Tests:
+- Step 4: `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-10T03-02-31-126Z.json`.
+- Step 5: `yarn tsx <scratch>/req009-chain.mts` — `OK` for `rerunner`, `same-file`, `assertion-next`, `wrong-then-right`, `kept-then-wrong`, `two-files`, `same-file-two-forms`, `budget`, `manual-later`, `engine-error`, `no-metadata`, `locked` (D1), `rejected-later`; `ALL OK`, exit 0; no change under `models/` from the script (copies only).
+- Step 6 (AC2, rerun folder set): action run exit 1 with `waiting for locator('#opc-billing').locator('#BillingNewAddress_FirstNameX')`; `artifacts/req009-rerun-action/` holds the 4 files, `failureSource` `ACTION`, `failedLocator` `#BillingNewAddress_FirstNameX`, `sourceFile` `models/components/checkout/BillingAddressComponent.ts`, non-empty `error`; parent folder absent; 0 `[HealingEngine]` lines. Probe run exit 1 with `expect(received).toBe(expected)`; `artifacts/req009-rerun-assert/` holds the 4 files, `ASSERTION`, `failedLocator` `""`, `sourceFile` `""`; probe parent folder absent; 0 `[HealingEngine]` lines.
+- Step 7 (AC2, only `HEALING_RERUN=true`): both runs exit 1, `artifacts/` absent. Probe spec deleted, file restored.
+- Step 8 (one broken locator, healing on): start 2026-12-10T03:06:53Z — exit 0, `1 passed (1.0m)`, child `1 passed (23.4s)`, `HEALED on attempt 1 | #BillingNewAddress_FirstNameX → #BillingNewAddress_FirstName (models/components/checkout/BillingAddressComponent.ts)`; `metadata.json` `ACTION` + `sourceFile`; no `rerun-attempt-1/`; `summary.json` `run.startedAt` 2026-12-10T03:06:54.108Z, `passed` / `HEALED`.
+- Step 9 (first + last name broken, same file): start 2026-12-10T03:08:07Z — exit 0, `1 passed (1.5m)`; `Patch kept on attempt 1 | …: #BillingNewAddress_FirstNameX → #BillingNewAddress_FirstName — next failure: #BillingNewAddress_LastNameX`; `HEALED on attempt 2` naming both patches; `git diff` of the file against HEAD empty; parent `metadata.json` `failedLocator` `…FirstNameX`, `ai-response.json` `field` `firstNameInputSel`; `rerun-attempt-1/metadata.json` `failedLocator` `…LastNameX`, `ai-response.json` `field` `lastNameInputSel`, its `component.ts` has `#BillingNewAddress_FirstName` and `#BillingNewAddress_LastNameX`; one `.bak`, `cmp` with the pre-run copy exit 0; `summary.json` `passed` / `HEALED`.
+- Step 10 (Billing first name + Payment `creditCardSel` broken, two files): start 2026-12-10T03:09:51Z — exit 0, `1 passed (1.8m)`; `Patch kept on attempt 1 | …BillingAddressComponent.ts: … — next failure: input[value='Payments.ManualX']`; `HEALED on attempt 2 | … (…BillingAddressComponent.ts); input[value='Payments.ManualX'] → #paymentmethod_2 (models/components/checkout/PaymentMethodComponent.ts)` (the AI chose an equivalent locator, not the original value); both breakages gone; `PaymentMethodComponent.ts.bak` and `BillingAddressComponent.ts.bak` equal the pre-run copies; watcher saw `BillingAddressComponent.ts.healing.lock` (from s29) and `PaymentMethodComponent.ts.healing.lock` (from s78); no lock after the run; `summary.json` `passed` / `HEALED`. Both files restored from git, `.bak` deleted.
+- Final run (clean tree, no breakage): `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-10T03-11-52-610Z.json`.
+- After C1 (code review): `yarn tsx <scratch>/req009-malformed.mts` (a truncated `metadata.json` → `handle()` resolves `FAILED`, reason `metadata.json missing or unreadable in …`) — `OK`; chain script rerun — all 13 cases `OK`, `ALL OK`; gates unchanged (tsc 0 errors, check-arch PASSED, check-scope PASSED, 70 tests listed).
+- Final run after C1 (clean tree): `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-10T08-20-59-233Z.json`.
+
 ## Human Code Review Notes
 
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-009-chained-healing-multiple-locators.code.json`, verdict `APPROVE` (RECOMMENDED 1).
+- C1 Accepted: correct — `handle()` calls `readMetadata()` before its `try`, so a truncated `metadata.json` made `JSON.parse()` throw out of `handle()`. `readMetadata()` now catches the parse error, logs `[HealingEngine] Unreadable <file>: <message>` and returns `null`; `handle()` returns `FAILED` with reason `metadata.json missing or unreadable in <folder>`, and `classifyRerun()` treats an unreadable rerun `metadata.json` like a missing one (E1: undo, same folder). Checked with a malformed-metadata script and the chain script; Day25 rerun 4 passed.
+
 ## Commit Message
+
+```text
+Implement REQ-009: chained healing fixes several broken locators
+
+- HealingEngine.handle(folder, testInfo) runs a chain: a failed rerun
+  on the patched locator undoes that patch; a failure elsewhere keeps
+  it and heals the next failure from the rerun's folder, across files
+  (lock + one .bak per file). Only a passing rerun keeps patches;
+  MANUAL / FAILED / engine errors restore every touched file.
+- Rerun child gets HEALING_RERUN_ARTIFACT_FOLDER (rerun-attempt-<n>)
+  and collects there; Component.ts / base.ts never call handle() in a
+  child and still skip collection without that folder (REQ-008).
+- metadata.json is the single failure record (failureSource,
+  normalized sourceFile); collectors return the folder and
+  FailureContext is deleted. Same-folder retries archive the previous
+  prompt.txt / ai-response.* as *.attempt-<k>.
+- HealingResult.patches lists every kept patch; maxHealingRetries 2.
+- .claude/rules/self-healing.md describes the chain and new rules.
+
+OpenAI code review: APPROVE, C1 accepted. 4 Day25 passed.
+```
 
 ## Relevant Files
 
@@ -282,7 +333,7 @@ OpenAI plan review: `implementation-review/REQ-009-chained-healing-multiple-loca
 - ai/self-healing/collectors/ComponentFailureCollector.ts
 - ai/self-healing/collectors/AssertionFailureCollector.ts
 - models/ai/HealingResult.ts
-- models/ai/FailureContext.ts
+- models/ai/
 - models/pages/FailedLocatorManager.ts
 - models/components/Component.ts
 - tests/fixtures/base.ts

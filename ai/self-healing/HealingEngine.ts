@@ -1,8 +1,7 @@
 import path from "path";
 import fs from "fs";
 import { TestInfo } from "@playwright/test";
-import { FailureContext } from "../../models/ai/FailureContext.js";
-import { HealingResult } from "../../models/ai/HealingResult.js";
+import { HealingPatch, HealingResult } from "../../models/ai/HealingResult.js";
 import { FailureAnalysis, PatchType } from "../../models/ai/AIAnalysis.js";
 import FailureAnalyzer from "./FailureAnalyzer.js";
 import AIResponseValidator from "./AIResponseValidator.js";
@@ -15,20 +14,54 @@ import HealingLock from "./HealingLock.js";
 import { frameworkConfig } from "../../config/framework.config.js";
 import { Metadata } from "./Metadata.js";
 
+// One failure = one artifact folder; its metadata.json is read once
+interface FailureRecord {
+    folder:   string;
+    metadata: Metadata;
+}
+
+// State of one handle() call (one chain)
+interface ChainState {
+    locked:        Set<string>;           // normalized sourceFile of every lock held
+    pristine:      Set<string>;           // normalized sourceFile of every file backed up
+    patches:       HealingPatch[];        // kept patches, in order
+    analysedBy:    Map<string, number>;   // folder → last attempt that analysed it
+    lastAnalysis?: FailureAnalysis;
+    lastError:     string;
+}
+
+// A definitive result, or where the next attempt starts
+type AttemptOutcome = HealingResult | { next: "same" } | { next: FailureRecord };
+
 export default class HealingEngine {
 
     /**
      * True in the healing rerun child spawned by TestRerunner (HEALING_RERUN=true).
-     * Callers skip artifact collection and handle() so the child never overwrites
-     * the parent's artifact folder.
+     * Callers never call handle() there; the parent heals from the child's evidence.
      */
     public static isRerunProcess(): boolean {
         return process.env.HEALING_RERUN === "true";
     }
 
     /**
-     * Entry point. Receives a FailureContext collected by a collector and
-     * orchestrates the full healing lifecycle.
+     * Folder where a rerun child collects its failure evidence
+     * (HEALING_RERUN_ARTIFACT_FOLDER, set by TestRerunner), or null.
+     */
+    public static rerunArtifactFolder(): string | null {
+        return process.env.HEALING_RERUN_ARTIFACT_FOLDER || null;
+    }
+
+    /**
+     * True in a rerun child without an evidence folder: callers re-throw at once,
+     * without collecting artifacts, so the parent's folder is never overwritten.
+     */
+    public static skipsCollection(): boolean {
+        return this.isRerunProcess() && !this.rerunArtifactFolder();
+    }
+
+    /**
+     * Entry point. Receives the artifact folder written by a collector and
+     * orchestrates the full healing lifecycle (a chain of attempts).
      *
      * Guarantees:
      * - Never throws. Always returns a HealingResult.
@@ -36,9 +69,10 @@ export default class HealingEngine {
      * - Skips healing when SELF_HEALING_DISABLED=true.
      * - Prevents recursive healing when running inside a healing rerun.
      * - Acquires a file-system lock before modifying any source file.
+     * - Keeps patches only when a rerun passes; restores every touched file otherwise.
      */
     public static async handle(
-        context: FailureContext,
+        folder:   string,
         testInfo: TestInfo
     ): Promise<HealingResult> {
 
@@ -54,14 +88,26 @@ export default class HealingEngine {
             return { status: "SKIPPED", reason: "Recursive healing prevented", retryCount: 0 };
         }
 
-        const hasSourceFile = !!context.sourceFile;
+        const metadata = this.readMetadata(folder);
+        if (!metadata) {
+            console.error(`[HealingEngine] metadata.json missing or unreadable in ${folder}`);
+            return { status: "FAILED", reason: `metadata.json missing or unreadable in ${folder}`, retryCount: 0 };
+        }
 
-        // Acquire file-system lock before the retry loop
-        if (hasSourceFile) {
-            const acquired = HealingLock.acquire(context.sourceFile);
+        const state: ChainState = {
+            locked:     new Set(),
+            pristine:   new Set(),
+            patches:    [],
+            analysedBy: new Map(),
+            lastError:  ""
+        };
+
+        // Acquire file-system lock for the first source file before the retry loop
+        if (metadata.sourceFile) {
+            const acquired = HealingLock.acquire(path.resolve(metadata.sourceFile));
             if (!acquired) {
                 console.log(
-                    `[HealingEngine] Source file locked by another worker: ${context.sourceFile}`
+                    `[HealingEngine] Source file locked by another worker: ${metadata.sourceFile}`
                 );
                 return {
                     status:    "SKIPPED",
@@ -69,6 +115,7 @@ export default class HealingEngine {
                     retryCount: 0
                 };
             }
+            state.locked.add(metadata.sourceFile);
         }
 
         // Extend the test timeout so AI analysis + rerun can finish (0 = no timeout, leave as is)
@@ -79,84 +126,118 @@ export default class HealingEngine {
         }
 
         try {
-            return await this.runHealingLoop(context, testInfo);
+            return await this.runHealingLoop({ folder, metadata }, testInfo, state);
         } catch (unexpectedError) {
             // Safety net for any unhandled engine bug
             console.error("[HealingEngine] Unexpected engine error:", unexpectedError);
+            this.restoreAll(state);
             return {
                 status:    "FAILED",
                 reason:    `Unexpected engine error: ${(unexpectedError as Error).message}`,
                 retryCount: 0
             };
         } finally {
-            if (hasSourceFile) {
-                HealingLock.release(context.sourceFile);
+            for (const sourceFile of state.locked) {
+                HealingLock.release(path.resolve(sourceFile));
             }
         }
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Private — retry loop
+    // Private — chain loop
     // ─────────────────────────────────────────────────────────────────────────
 
     private static async runHealingLoop(
-        context:  FailureContext,
-        testInfo: TestInfo
+        initial:  FailureRecord,
+        testInfo: TestInfo,
+        state:    ChainState
     ): Promise<HealingResult> {
 
         const maxRetries = frameworkConfig.maxHealingRetries;
+        let current = initial;
 
         for (let attempt = 1; attempt <= maxRetries; attempt++) {
             console.log(
                 `[HealingEngine] Attempt ${attempt}/${maxRetries}` +
-                ` | ${context.failureSource}` +
-                ` | ${context.testName}`
+                ` | ${current.metadata.failureSource}` +
+                ` | ${current.metadata.testName}`
             );
 
-            const result = await this.runSingleAttempt(context, testInfo, attempt, maxRetries);
-            if (result !== null) return result;
+            const outcome = await this.runSingleAttempt(current, testInfo, attempt, maxRetries, state);
 
-            // null → attempt failed but retries remain
+            if ("status" in outcome) {
+                if (outcome.status !== "HEALED") this.restoreAll(state);
+                return outcome;
+            }
+            if (outcome.next !== "same") current = outcome.next;
         }
 
-        // Unreachable in practice: runSingleAttempt returns FAILED when attempt === maxRetries
-        return { status: "FAILED", reason: "Max retries exhausted", retryCount: maxRetries };
+        // Budget exhausted — never keep a partial chain
+        console.log(`[HealingEngine] Max retries (${maxRetries}) exhausted.`);
+        this.restoreAll(state);
+
+        const kept = state.patches.length
+            ? state.patches.map(p => `${p.sourceFile}: ${p.oldValue} → ${p.newValue}`).join("; ")
+            : "none";
+        const lastFailure =
+            `${current.metadata.failedLocator || "assertion"} — ${current.metadata.error.split("\n")[0]}`;
+
+        return {
+            status:               "FAILED",
+            rootCause:            state.lastAnalysis?.rootCause,
+            patchType:            state.lastAnalysis?.patchType,
+            rootCauseConfidence:  state.lastAnalysis?.rootCauseConfidence,
+            patchConfidence:      state.lastAnalysis?.patchConfidence,
+            reason:
+                `Max attempts (${maxRetries}) exhausted; kept patches: ${kept}; ` +
+                `last failure: ${lastFailure}; last attempt: ${state.lastError}`,
+            retryCount:           maxRetries
+        };
     }
 
     // ─────────────────────────────────────────────────────────────────────────
     // Private — single attempt
-    // Returns HealingResult for definitive outcomes.
-    // Returns null to signal "retry" (only when attempt < maxRetries).
+    // Returns a HealingResult for definitive outcomes, otherwise where the
+    // next attempt starts: the same folder, or the rerun folder of a kept patch.
     // ─────────────────────────────────────────────────────────────────────────
 
     private static async runSingleAttempt(
-        context:    FailureContext,
+        current:    FailureRecord,
         testInfo:   TestInfo,
         attempt:    number,
-        maxRetries: number
-    ): Promise<HealingResult | null> {
+        maxRetries: number,
+        state:      ChainState
+    ): Promise<AttemptOutcome> {
+
+        const { folder, metadata } = current;
 
         // ── Step A: AI analysis ──────────────────────────────────────────────
+
+        // Same-folder retry: keep the previous attempt's analysis files under attempt-suffixed names
+        const previousAttempt = state.analysedBy.get(folder);
+        if (previousAttempt !== undefined) {
+            this.archiveAnalysis(folder, previousAttempt);
+        }
+        state.analysedBy.set(folder, attempt);
 
         let analysis: FailureAnalysis;
 
         try {
-            analysis = await new FailureAnalyzer().analyze(context.artifactFolder);
+            analysis = await new FailureAnalyzer().analyze(folder);
         } catch (analyzerError) {
             const msg = (analyzerError as Error).message;
             console.error(`[HealingEngine] AI analysis failed on attempt ${attempt}: ${msg}`);
-            if (attempt === maxRetries) {
-                return { status: "FAILED", reason: `AI analysis failed: ${msg}`, retryCount: attempt };
-            }
-            return null;
+            state.lastError = `AI analysis failed: ${msg}`;
+            return { next: "same" };
         }
+        state.lastAnalysis = analysis;
 
         // Attach AI response artifact to the test report (non-critical)
         try {
             await testInfo.attach(
-                `AI Analysis — ${context.failureSource} (attempt ${attempt})`,
+                `AI Analysis — ${metadata.failureSource} (attempt ${attempt})`,
                 {
-                    path:        path.join(context.artifactFolder, frameworkConfig.aiResponseName_json),
+                    path:        path.join(folder, frameworkConfig.aiResponseName_json),
                     contentType: "application/json"
                 }
             );
@@ -186,30 +267,74 @@ export default class HealingEngine {
 
         // ── Step C: Patch + verify + rerun ───────────────────────────────────
 
-        let backupCreated = false;
+        const sourceKey  = metadata.sourceFile;
+        const sourceFile = sourceKey ? path.resolve(sourceKey) : "";
+        let beforePatch: string | null = null;
 
         try {
-            AIResponseValidator.validate(analysis, context.sourceFile);
+            AIResponseValidator.validate(analysis, sourceFile);
 
-            BackupManager.create(context.sourceFile);
-            backupCreated = true;
+            if (!state.locked.has(sourceKey)) {
+                if (!HealingLock.acquire(sourceFile)) {
+                    console.log(`[HealingEngine] Source file locked by another worker: ${sourceKey}`);
+                    return {
+                        status:               "FAILED",
+                        rootCause:            analysis.rootCause,
+                        patchType:            analysis.patchType,
+                        rootCauseConfidence:  analysis.rootCauseConfidence,
+                        patchConfidence:      analysis.patchConfidence,
+                        reason:               `Source file locked by another worker: ${sourceKey}`,
+                        retryCount:           attempt
+                    };
+                }
+                state.locked.add(sourceKey);
+            }
 
-            PatchApplier.applyToSource(context.sourceFile, analysis);
-            PatchVerifier.verify(context.sourceFile, analysis.oldValue, analysis.newValue);
+            // One backup per file: <file>.bak keeps the pre-healing content
+            if (!state.pristine.has(sourceKey)) {
+                BackupManager.create(sourceFile);
+                state.pristine.add(sourceKey);
+            }
 
-            const metadata: Metadata = JSON.parse(
-                fs.readFileSync(
-                    path.join(context.artifactFolder, frameworkConfig.metadataName),
-                    "utf8"
-                )
-            );
-            const testCommand = TestCommandBuilder.build(metadata);
+            beforePatch = fs.readFileSync(sourceFile, "utf8");
+            PatchApplier.applyToSource(sourceFile, analysis);
+            PatchVerifier.verify(sourceFile, analysis.oldValue, analysis.newValue);
 
-            await TestRerunner.run(testCommand);
+            const patch: HealingPatch = {
+                sourceFile: sourceKey,
+                field:      analysis.field,
+                oldValue:   analysis.oldValue,
+                newValue:   analysis.newValue
+            };
+            const rerunFolder = path.join(folder, frameworkConfig.healingRerunArtifactFolderPrefix + attempt);
 
+            try {
+                await TestRerunner.run(TestCommandBuilder.build(metadata), rerunFolder);
+            } catch (rerunError) {
+                const msg = (rerunError as Error).message;
+                console.error(`[HealingEngine] Patch/rerun failed on attempt ${attempt}/${maxRetries}: ${msg}`);
+                state.lastError = `Patch/rerun failed: ${msg}`;
+
+                const next = this.classifyRerun(rerunFolder, analysis.newValue);
+                if (next === "same") {
+                    fs.writeFileSync(sourceFile, beforePatch, "utf8");
+                    console.log(`[HealingEngine] Patch undone on attempt ${attempt} (rerun failed on the patched locator).`);
+                    return { next: "same" };
+                }
+
+                state.patches.push(patch);
+                console.log(
+                    `[HealingEngine] Patch kept on attempt ${attempt}` +
+                    ` | ${sourceKey}: ${analysis.oldValue} → ${analysis.newValue}` +
+                    ` — next failure: ${next.metadata.failedLocator || "assertion"}`
+                );
+                return { next };
+            }
+
+            state.patches.push(patch);
             console.log(
-                `[HealingEngine] HEALED on attempt ${attempt}` +
-                ` | ${analysis.oldValue} → ${analysis.newValue}`
+                `[HealingEngine] HEALED on attempt ${attempt} | ` +
+                state.patches.map(p => `${p.oldValue} → ${p.newValue} (${p.sourceFile})`).join("; ")
             );
             return {
                 status:               "HEALED",
@@ -217,9 +342,7 @@ export default class HealingEngine {
                 patchType:            analysis.patchType,
                 rootCauseConfidence:  analysis.rootCauseConfidence,
                 patchConfidence:      analysis.patchConfidence,
-                originalLocator:      analysis.oldValue,
-                healedLocator:        analysis.newValue,
-                sourceFile:           context.sourceFile,
+                patches:              [...state.patches],
                 retryCount:           attempt
             };
 
@@ -228,30 +351,60 @@ export default class HealingEngine {
             console.error(
                 `[HealingEngine] Patch/rerun failed on attempt ${attempt}/${maxRetries}: ${msg}`
             );
+            state.lastError = `Patch/rerun failed: ${msg}`;
 
-            if (backupCreated) {
-                try {
-                    BackupManager.restore(context.sourceFile);
-                    console.log("[HealingEngine] Source restored from backup.");
-                } catch (restoreError) {
-                    console.error("[HealingEngine] CRITICAL: Could not restore backup:", restoreError);
-                }
+            // Undo only this attempt's patch; earlier kept patches stay
+            if (beforePatch !== null) {
+                fs.writeFileSync(sourceFile, beforePatch, "utf8");
+                console.log(`[HealingEngine] Patch undone on attempt ${attempt}.`);
             }
+            return { next: "same" };
+        }
+    }
 
-            if (attempt === maxRetries) {
-                console.log(`[HealingEngine] Max retries (${maxRetries}) exhausted.`);
-                return {
-                    status:               "FAILED",
-                    rootCause:            analysis.rootCause,
-                    patchType:            analysis.patchType,
-                    rootCauseConfidence:  analysis.rootCauseConfidence,
-                    patchConfidence:      analysis.patchConfidence,
-                    reason:               `Patch/rerun failed: ${msg}`,
-                    retryCount:           attempt
-                };
-            }
+    // ─────────────────────────────────────────────────────────────────────────
+    // Private — helpers
+    // ─────────────────────────────────────────────────────────────────────────
 
+    // metadata.json of a failure folder, or null when it is missing or unreadable
+    private static readMetadata(folder: string): Metadata | null {
+        const file = path.join(folder, frameworkConfig.metadataName);
+        if (!fs.existsSync(file)) return null;
+        try {
+            return JSON.parse(fs.readFileSync(file, "utf8"));
+        } catch (parseError) {
+            console.error(`[HealingEngine] Unreadable ${file}: ${(parseError as Error).message}`);
             return null;
+        }
+    }
+
+    // "same" when the rerun still fails on the patched locator (or left no metadata),
+    // otherwise the rerun folder holding the next failure
+    private static classifyRerun(rerunFolder: string, newValue: string): "same" | FailureRecord {
+        const metadata = this.readMetadata(rerunFolder);
+        if (!metadata || metadata.failedLocator === newValue) return "same";
+        return { folder: rerunFolder, metadata };
+    }
+
+    // Rename prompt.txt / ai-response.* to <name><suffix><attempt><ext> before re-analysing the folder
+    private static archiveAnalysis(folder: string, attempt: number): void {
+        for (const name of [frameworkConfig.promtName, frameworkConfig.aiResponseName_json, frameworkConfig.aiResponseName_md]) {
+            const file = path.join(folder, name);
+            if (!fs.existsSync(file)) continue;
+            const { name: base, ext } = path.parse(name);
+            fs.renameSync(file, path.join(folder, `${base}${frameworkConfig.healingAttemptFileSuffix}${attempt}${ext}`));
+        }
+    }
+
+    // Restore every file backed up in this chain to its pre-healing content
+    private static restoreAll(state: ChainState): void {
+        for (const sourceFile of state.pristine) {
+            try {
+                BackupManager.restore(path.resolve(sourceFile));
+                console.log(`[HealingEngine] Restored ${sourceFile} to its pre-healing content.`);
+            } catch (restoreError) {
+                console.error(`[HealingEngine] CRITICAL: Could not restore ${sourceFile}:`, restoreError);
+            }
         }
     }
 }

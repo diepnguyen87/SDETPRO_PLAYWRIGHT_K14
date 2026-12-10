@@ -24,29 +24,37 @@ There are two entry points into the healing pipeline:
 
 Any CSS/XPath locator action goes through `Component.withHealing(selectorStr, action)`.
 When the action fails:
-- In a healing rerun process (`HealingEngine.isRerunProcess()`, i.e. `HEALING_RERUN=true`) the original
-  error is re-thrown at once, without collecting artifacts or calling `handle()`, so the child never
-  overwrites the parent's artifact folder
+- In a healing rerun process with no rerun folder (`HealingEngine.skipsCollection()`) the original error
+  is re-thrown at once. With a rerun folder (`HEALING_RERUN_ARTIFACT_FOLDER`), the collector writes the
+  evidence there, `handle()` is not called (`isRerunProcess()`), and the original error is re-thrown.
+  The parent's folder is never written
 - `ComponentFailureCollector.collect()` is called to gather artifacts
-- `HealingEngine.handle()` is called with the resulting `FailureContext`
+- `HealingEngine.handle(folder, testInfo)` is called with the folder the collector returns
 
 **2 — Assertion Failure** (triggered from `tests/fixtures/base.ts`)
 
 When `expect()` fails and the error bubbles to the global fixture:
-- In a healing rerun process (`HealingEngine.isRerunProcess()`, i.e. `HEALING_RERUN=true`) the original
-  error is re-thrown at once, without collecting artifacts or calling `handle()`, so the child never
-  overwrites the parent's artifact folder
+- In a healing rerun process with no rerun folder (`HealingEngine.skipsCollection()`) the original error
+  is re-thrown at once. With a rerun folder (`HEALING_RERUN_ARTIFACT_FOLDER`), the collector writes the
+  evidence there, `handle()` is not called (`isRerunProcess()`), and the original error is re-thrown.
+  The parent's folder is never written
 - `AssertionFailureCollector.isAssertionError(error)` checks whether it is a genuine
   Playwright assertion error (detected via the `matcherResult` property)
 - If yes: `AssertionFailureCollector.collect()` is called to gather artifacts
-- `HealingEngine.handle()` is called with the resulting `FailureContext`
+- `HealingEngine.handle(folder, testInfo)` is called with the folder the collector returns
 
 Action errors re-thrown from `withHealing()` are NOT routed through assertion healing —
 the `isAssertionError()` guard prevents double-routing.
 
 ---
 
-### Failure Context Collection
+### Failure Record Collection
+
+`metadata.json` is the single record of a failure (`ai/self-healing/Metadata.ts`): `failureSource`,
+`testName`, `testFile`, `browser`, `error`, `stackTrace`, `url`, `failedLocator`, `sourceFile`
+(project-relative via `toMetadataPath()`, `""` when unknown) and `timestamp`. Both collectors write it
+and return the artifact folder; there is no separate in-memory context. In a rerun child the folder is
+`HealingEngine.rerunArtifactFolder()` (`HEALING_RERUN_ARTIFACT_FOLDER`) instead of the parent's folder.
 
 **`ai/self-healing/collectors/ComponentFailureCollector.ts`**
 - Calls `FailedLocatorManager.set(selectorStr)` — records the failed locator (do not remove)
@@ -57,11 +65,11 @@ the `isAssertionError()` guard prevents double-routing.
   - a class matches when one of its string property initializers equals the selector or, as a
     `dynamic<Name>` template (each token a wildcard), matches it; the nearest class wins
   - a class whose file is missing ends the walk; no match → the runtime class's file (as before)
-  - the file it returns is `FailureContext.sourceFile`, used by the validator, lock, backup and patch
+  - the file it returns is `metadata.json` `sourceFile`, used by the validator, lock, backup and patch
 - Takes screenshot scoped to `componentLocator`
 - Reads DOM via `componentLocator.innerHTML()`
-- Writes `metadata.json`
-- Returns `FailureContext` with `failureSource: "ACTION"`
+- Writes `metadata.json` with `failureSource: "ACTION"`
+- Returns the artifact folder
 
 **`ai/self-healing/collectors/AssertionFailureCollector.ts`**
 - Takes full-page screenshot (`page.screenshot({ fullPage: true })`)
@@ -71,15 +79,17 @@ the `isAssertionError()` guard prevents double-routing.
 - Uses the matched frame's own file path (`frame.sourceFile`) — accurate for inherited methods
 - Only files under `models/` are eligible: if the frame is in `models/` and exists, copies it as `component.ts`
 - Otherwise (no frame, frame in `test-flows/` or `tests/`, file missing): writes empty `component.ts` → AI returns MANUAL (safe fallback)
-- Returns `FailureContext` with `failureSource: "ASSERTION"`, `failedLocator: ""`
+- Writes `metadata.json` with `failureSource: "ASSERTION"`, `failedLocator: ""`
+- Returns the artifact folder
 
 ---
 
 ### HealingEngine Lifecycle
 
-`HealingEngine.handle(context, testInfo)` in `ai/self-healing/HealingEngine.ts` owns the full healing
-workflow. Neither `Component.ts` nor `base.ts` contains any healing logic beyond the
-`HealingEngine.isRerunProcess()` check before collection and calling this method.
+`HealingEngine.handle(folder, testInfo)` in `ai/self-healing/HealingEngine.ts` owns the full healing
+workflow. It reads `metadata.json` once per folder (missing → `FAILED`). Neither `Component.ts` nor
+`base.ts` contains any healing logic beyond the `HealingEngine.skipsCollection()` /
+`isRerunProcess()` checks and calling this method.
 
 On each call:
 1. **Guards** — return `SKIPPED` immediately (before lock, timeout extension and retry loop):
@@ -87,31 +97,45 @@ On each call:
      reason `"Self-healing disabled for this run"`
    - **Rerun guard** — if `HEALING_RERUN === "true"` (child process), reason `"Recursive healing prevented"`
      (safety net; the callers already skip `handle()` in a rerun process via `isRerunProcess()`)
-2. **Lock** — `HealingLock.acquire(sourceFile)` — atomic cross-process file lock.
+2. **Lock** — `HealingLock.acquire(sourceFile)` for the first source file — atomic cross-process file lock.
    If already locked by another worker: return `SKIPPED`.
    Stale locks older than 5 minutes are removed automatically.
 3. **Timeout extension** — `testInfo.setTimeout()` adds
-   `frameworkConfig.healingTimeoutPerRetryMs × maxHealingRetries` (currently `60_000 × 1`)
+   `frameworkConfig.healingTimeoutPerRetryMs × maxHealingRetries` (currently `60_000 × 2`)
    so AI analysis + rerun can finish. Skipped when the test has no timeout (`timeout = 0`).
    Applies to both ACTION and ASSERTION failures — `base.ts` does not extend the timeout itself.
-4. **Retry loop** (up to `frameworkConfig.maxHealingRetries`, currently `1`):
+4. **Chain** (one shared budget of `frameworkConfig.maxHealingRetries` attempts, currently `2`). The chain
+   tracks only the current folder and its metadata (starts with the collector's folder). Per attempt:
+   - Same-folder retry: the previous attempt's `prompt.txt` / `ai-response.*` in that folder are renamed to
+     `<name><frameworkConfig.healingAttemptFileSuffix><k>.<ext>` first, so no attempt overwrites another's files
    - `FailureAnalyzer.analyze(folder)` → `FailureAnalysis`
-   - Attach AI response JSON to Playwright test report
-   - If `patchType === MANUAL` → log root cause + reason, return `MANUAL` (no source change)
+   - Attach AI response JSON to Playwright test report (`AI Analysis — <failureSource> (attempt n)`)
+   - If `patchType === MANUAL` → log root cause + reason, restore every touched file, return `MANUAL`
    - `AIResponseValidator.validate()` — requires `field`, `oldValue`, `newValue`, `rootCause`,
      `patchType`; gates on `patchConfidence ≥ 80`; `field` and `oldValue` must exist in the source file;
      `newValue` must keep the same placeholder tokens (`dynamic<Name>`) as `oldValue`, so a template
      locator is never patched into one caller's hardcoded value
-   - `BackupManager.create(sourceFile)` — creates `.bak` backup
+   - A source file not yet touched in this call: `HealingLock.acquire()` (held by another worker →
+     restore every touched file, return `FAILED` "Source file locked by another worker: <file>"), then
+     `BackupManager.create(sourceFile)` once — `<file>.bak` keeps the pre-healing content. Locks and
+     backups are keyed by the normalized `sourceFile`
    - `PatchApplier.applyToSource()` — replaces `oldValue` → `newValue` in source
    - `PatchVerifier.verify()` — confirms old value gone, new value present
-   - `TestCommandBuilder.build(metadata)` → `yarn playwright test --grep="<escaped full title>$" --project="..." --headed --config=playwright.config.web.js --output="<frameworkConfig.healingRerunOutputFolder>/<uuid>"`
+   - `TestCommandBuilder.build(metadata)` (the metadata already read) → `yarn playwright test --grep="<escaped full title>$" --project="..." --headed --config=playwright.config.web.js --output="<frameworkConfig.healingRerunOutputFolder>/<uuid>"`
      (full title incl. tag, regex-escaped, anchored at the end so a longer title sharing the prefix is not rerun;
      own output folder per rerun, because Playwright empties its output folder at start and the parent's in-progress trace lives in `test-results/`)
-   - `TestRerunner.run(command)` — spawns child process with `HEALING_RERUN=true` in env
-     - Child passes → return `HEALED`, release lock
-     - Child fails → `BackupManager.restore()`, try next attempt
-5. Max retries exhausted → return `FAILED`, release lock
+   - `TestRerunner.run(command, rerunFolder)` — removes a stale `rerunFolder`
+     (`<folder>/<frameworkConfig.healingRerunArtifactFolderPrefix><n>`), spawns the child with
+     `HEALING_RERUN=true` and `HEALING_RERUN_ARTIFACT_FOLDER=<rerunFolder>`
+     - Child passes → return `HEALED` with every kept patch, release all locks
+     - Child fails, its `metadata.json` `failedLocator === newValue` or no `metadata.json` → undo only this
+       patch (file back to its content before the attempt), next attempt on the same folder
+     - Child fails elsewhere (any other `failedLocator`, incl. `""` for an assertion) → keep the patch,
+       next attempt on the rerun folder (its `component.ts` is the patched source)
+   - A validator / verifier / apply error → undo this attempt's patch if applied, next attempt on the same folder
+5. Budget exhausted → restore every touched file, return `FAILED` (reason lists the kept patches and the
+   last failure), release all locks. Only a passing rerun keeps patches; `MANUAL` / `FAILED` / an
+   unexpected engine error restore every file backed up in the call
 
 ---
 
@@ -142,9 +166,7 @@ rootCause?:           string
 patchType?:           string
 rootCauseConfidence?: number
 patchConfidence?:     number
-originalLocator?:     string
-healedLocator?:       string
-sourceFile?:          string
+patches?:             HealingPatch[]   HEALED only, in order: { sourceFile, field, oldValue, newValue }
 reason?:              string
 retryCount:           number
 ```
@@ -159,7 +181,8 @@ retryCount:           number
 | `MANUAL`             | re-throws original action error   | re-throws original assertion error   |
 | `FAILED`             | re-throws original action error   | re-throws original assertion error   |
 | `SKIPPED`            | re-throws original action error   | re-throws original assertion error   |
-| Rerun process (`isRerunProcess()`, before collection) | re-throws original action error | re-throws original assertion error |
+| Rerun process, no rerun folder (`skipsCollection()`, before collection) | re-throws original action error | re-throws original assertion error |
+| Rerun process with rerun folder (`isRerunProcess()`, after collection, no `handle()`) | re-throws original action error | re-throws original assertion error |
 
 `SelfHealingSuccess` thrown by `withHealing()` propagates to the global fixture in
 `tests/fixtures/base.ts`, which swallows it — the test exits without a failure.
@@ -188,8 +211,8 @@ retryCount:           number
   `frameworkConfig.healingTimeoutPerRetryMs`) — do not add `testInfo.setTimeout()` for healing
   in `Component.ts`, `base.ts`, or collectors.
 - `HealingEngine` is the **single** healing orchestrator — never add healing workflow logic
-  to `Component.ts`, `base.ts`, or any other class; the only check allowed in `Component.ts` /
-  `base.ts` is `HealingEngine.isRerunProcess()` before collection.
+  to `Component.ts`, `base.ts`, or any other class; the only checks allowed in `Component.ts` /
+  `base.ts` are `HealingEngine.skipsCollection()` before collection and `isRerunProcess()` before `handle()`.
 - `AIResponseValidator` gates on `patchConfidence ≥ 80` — do not lower this threshold.
 - Do not change `OPEN_ANALYSIS_MODEL` in `.env` (currently `gpt-5-mini`), `OPEN_ANALYSIS_REASONING_EFFORT`
   (optional, defaults to `medium` in `FailureAnalyzer`) or the system prompt in
@@ -197,10 +220,11 @@ retryCount:           number
 - All artifact folder and file names must come from `config/framework.config.ts` — never
   hardcode paths.
 - Artifact collection happens **before** any healing attempt — do not reorder this sequence;
-  in a rerun process (`HealingEngine.isRerunProcess()`) neither runs.
-- **Never collect artifacts in a healing rerun process** — the child shares the parent's artifact
-  folder (same project and title) and would overwrite it with the patched source and its own error;
-  `/debug-failure` and the next attempt rely on the parent's files.
+  a rerun process collects only with a rerun folder and never calls `handle()`.
+- **Never write into the parent's artifact folder in a rerun process** — the child collects only into
+  `HEALING_RERUN_ARTIFACT_FOLDER`; `/debug-failure` and the chain rely on the parent's files.
+- **Never keep a partial chain** — only a passing rerun proves the patches; every touched file is
+  restored otherwise.
 - A patch must only change the failed locator — never modify surrounding code or test logic.
 - Never automatically modify assertion expected values or business logic.
 - When a self-healing patch may affect framework behavior beyond the failed locator,

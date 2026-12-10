@@ -24,11 +24,11 @@ export default class Component {
         try {
             return await action(locator);
         } catch (e) {
-            // Rerun child: report pass/fail only, keep the parent's artifacts
-            if (HealingEngine.isRerunProcess()) throw e;
+            // Rerun child without an evidence folder: report pass/fail only
+            if (HealingEngine.skipsCollection()) throw e;
             let result;
             try {
-                const context = await ComponentFailureCollector.collect(
+                const folder = await ComponentFailureCollector.collect(
                     {
                         page:               this.page,
                         componentLocator:   this.componentLocator,
@@ -38,12 +38,13 @@ export default class Component {
                     selectorStr,
                     e
                 );
-                result = await HealingEngine.handle(context, this.testInfo);
+                // Rerun child: evidence written to its own folder, the parent heals from it
+                result = HealingEngine.isRerunProcess() ? null : await HealingEngine.handle(folder, this.testInfo);
             } catch (healingError) {
                 console.error("[Component] Healing engine error:", healingError);
                 throw e;
             }
-            if (result.status === "HEALED") throw new SelfHealingSuccess();
+            if (result?.status === "HEALED") throw new SelfHealingSuccess();
             throw e;
         }
     }

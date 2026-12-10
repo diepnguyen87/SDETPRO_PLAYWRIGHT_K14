@@ -1,4 +1,10 @@
+import { LocatorPatch } from "./LocatorPatch.js";
+
 export type HealingStatus = "HEALED" | "MANUAL" | "FAILED" | "SKIPPED";
+
+export interface HealingPatch extends LocatorPatch {
+    sourceFile: string;
+}
 
 export interface HealingResult {
     status:                HealingStatus;
@@ -6,9 +12,7 @@ export interface HealingResult {
     patchType?:            string;
     rootCauseConfidence?:  number;
     patchConfidence?:      number;
-    originalLocator?:      string;
-    healedLocator?:        string;
-    sourceFile?:           string;
+    patches?:              HealingPatch[];
     reason?:               string;
     retryCount:            number;
 }

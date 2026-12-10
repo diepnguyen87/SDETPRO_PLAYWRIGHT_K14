@@ -3,8 +3,8 @@ import path from "path";
 import { Page, TestInfo } from "@playwright/test";
 import StackTraceParser from "../StackTraceParser.js";
 import { frameworkConfig } from "../../../config/framework.config.js";
-import { FailureContext } from "../../../models/ai/FailureContext.js";
-import { Metadata } from "../Metadata.js";
+import HealingEngine from "../HealingEngine.js";
+import { Metadata, toMetadataPath } from "../Metadata.js";
 
 export default class AssertionFailureCollector {
 
@@ -27,7 +27,7 @@ export default class AssertionFailureCollector {
 
     /**
      * Collect page-level failure artifacts for an assertion failure and
-     * return a FailureContext ready to be passed to HealingEngine.
+     * return the artifact folder for HealingEngine.handle().
      *
      * Side effects:
      * - Writes full-page screenshot, full DOM, source copy, and metadata
@@ -37,9 +37,10 @@ export default class AssertionFailureCollector {
         error:    unknown,
         page:     Page,
         testInfo: TestInfo
-    ): Promise<FailureContext> {
+    ): Promise<string> {
 
-        const folder = path.join(
+        // A rerun child writes into its own folder, never into the parent's
+        const folder = HealingEngine.rerunArtifactFolder() ?? path.join(
             frameworkConfig.artifactFolder,
             testInfo.project.name,
             testInfo.title.replace(/\W+/g, "_")
@@ -63,6 +64,7 @@ export default class AssertionFailureCollector {
         const sourceFile = this.resolveSourceFile(error, folder);
 
         const metadata: Metadata = {
+            failureSource: "ASSERTION",
             testName:      testInfo.title,
             testFile:      path.relative(process.cwd(), testInfo.file),
             browser:       testInfo.project.name,
@@ -70,6 +72,7 @@ export default class AssertionFailureCollector {
             stackTrace:    error instanceof Error ? (error.stack ?? "") : "",
             url:           page.url(),
             failedLocator: "",   // not known for assertion failures
+            sourceFile:    toMetadataPath(sourceFile),
             timestamp:     new Date().toISOString()
         };
 
@@ -79,19 +82,7 @@ export default class AssertionFailureCollector {
             "utf8"
         );
 
-        return {
-            failureSource:  "ASSERTION",
-            testName:       metadata.testName,
-            testFile:       metadata.testFile,
-            browser:        metadata.browser,
-            error:          metadata.error ?? "",
-            stackTrace:     metadata.stackTrace,
-            url:            metadata.url,
-            failedLocator:  metadata.failedLocator,
-            sourceFile:     sourceFile,
-            artifactFolder: folder,
-            timestamp:      metadata.timestamp
-        };
+        return folder;
     }
 
     // ─────────────────────────────────────────────────────────────────────────

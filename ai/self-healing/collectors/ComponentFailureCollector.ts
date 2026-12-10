@@ -4,8 +4,8 @@ import { Locator, Page, TestInfo } from "@playwright/test";
 import { FailedLocatorManager } from "../../../models/pages/FailedLocatorManager.js";
 import SourceCodeCollector from "../SourceCodeCollector.js";
 import { frameworkConfig } from "../../../config/framework.config.js";
-import { FailureContext } from "../../../models/ai/FailureContext.js";
-import { Metadata } from "../Metadata.js";
+import HealingEngine from "../HealingEngine.js";
+import { Metadata, toMetadataPath } from "../Metadata.js";
 
 export interface ComponentCollectorParams {
     page:               Page;
@@ -18,7 +18,7 @@ export default class ComponentFailureCollector {
 
     /**
      * Collect all failure artifacts for a component action failure and
-     * return a FailureContext ready to be passed to HealingEngine.
+     * return the artifact folder for HealingEngine.handle().
      *
      * Side effects:
      * - Registers the failed locator with FailedLocatorManager
@@ -28,14 +28,15 @@ export default class ComponentFailureCollector {
         params:      ComponentCollectorParams,
         selectorStr: string,
         error:       unknown
-    ): Promise<FailureContext> {
+    ): Promise<string> {
 
         const { page, componentLocator, testInfo, componentClassName } = params;
 
         // Register the failed locator (required — do not remove)
         FailedLocatorManager.set(selectorStr);
 
-        const folder = path.join(
+        // A rerun child writes into its own folder, never into the parent's
+        const folder = HealingEngine.rerunArtifactFolder() ?? path.join(
             frameworkConfig.artifactFolder,
             testInfo.project.name,
             testInfo.title.replace(/\W+/g, "_")
@@ -59,6 +60,7 @@ export default class ComponentFailureCollector {
         );
 
         const metadata: Metadata = {
+            failureSource: "ACTION",
             testName:     testInfo.title,
             testFile:     path.relative(process.cwd(), testInfo.file),
             browser:      testInfo.project.name,
@@ -66,6 +68,7 @@ export default class ComponentFailureCollector {
             stackTrace:   error instanceof Error ? (error.stack ?? "") : "",
             url:          page.url(),
             failedLocator: FailedLocatorManager.get() ?? "",
+            sourceFile:   toMetadataPath(sourceFile),
             timestamp:    new Date().toISOString()
         };
 
@@ -75,18 +78,6 @@ export default class ComponentFailureCollector {
             "utf8"
         );
 
-        return {
-            failureSource:  "ACTION",
-            testName:       metadata.testName,
-            testFile:       metadata.testFile,
-            browser:        metadata.browser,
-            error:          metadata.error ?? "",
-            stackTrace:     metadata.stackTrace,
-            url:            metadata.url,
-            failedLocator:  metadata.failedLocator,
-            sourceFile,
-            artifactFolder: folder,
-            timestamp:      metadata.timestamp
-        };
+        return folder;
     }
 }

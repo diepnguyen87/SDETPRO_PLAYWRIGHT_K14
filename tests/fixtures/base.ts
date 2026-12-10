@@ -53,12 +53,13 @@ function withSelfHealingGuard(fn: TestBody): TestBody {
 
             // Only route expect() assertion failures — action errors are
             // already handled (and optionally healed) by withHealing() —
-            // and not in a healing rerun process
-            if (AssertionFailureCollector.isAssertionError(error) && !HealingEngine.isRerunProcess()) {
+            // and not in a healing rerun process without a rerun folder
+            if (AssertionFailureCollector.isAssertionError(error) && !HealingEngine.skipsCollection()) {
                 let result: HealingResult | null = null;
                 try {
-                    const failureContext = await AssertionFailureCollector.collect(error, page, testInfo);
-                    result = await HealingEngine.handle(failureContext, testInfo);
+                    const folder = await AssertionFailureCollector.collect(error, page, testInfo);
+                    // Rerun child: evidence written to its own folder, the parent heals from it
+                    result = HealingEngine.isRerunProcess() ? null : await HealingEngine.handle(folder, testInfo);
                 } catch (engineError) {
                     console.error("[base.ts] Assertion healing engine failed unexpectedly:", engineError);
                 }

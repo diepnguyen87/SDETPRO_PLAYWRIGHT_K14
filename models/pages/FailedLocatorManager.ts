@@ -40,6 +40,7 @@ export class FailedLocatorManager {
         );
         
         const metadata: Metadata = {
+            failureSource: 'ACTION',
             testName: testInfo.title,
             testFile: testInfo.file,
             browser: testInfo.project.name,
@@ -47,6 +48,7 @@ export class FailedLocatorManager {
             stackTrace: testInfo.error?.stack ?? '',
             url: page.url(),
             failedLocator: FailedLocatorManager.get() ?? '',
+            sourceFile: '',
             timestamp: new Date().toISOString()
         };
 
