@@ -1,0 +1,52 @@
+# Technical Debt
+
+Known gaps to pick up later. Each item can become a requirement (`knowledge-base/requirements/REQ-<nnn>-<slug>.md`) and go through `yarn agent:plan`. When an item is done, move it to *Resolved* with the REQ / commit that fixed it.
+
+Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround needed each time) · **Low** (cleanup).
+
+## Open
+
+### TD-001: `harness:check-plan` has no marker for a deleted file
+- **Area:** harness (`harness/checks/plan-check.ts`)
+- **Priority:** Medium
+- **Problem:** `## Relevant Files` accepts `- path` (must exist) and `- path (new)` (created by the plan). A file the plan deletes fails `check-plan` once it is gone ("Relevant file does not exist"), but `check-scope` still needs the deletion to be covered.
+- **Evidence:** REQ-009 deleted `models/ai/FailureContext.ts`; the plan had to list the folder `models/ai/` instead (deviation D4 in `implementation-plans/REQ-009-chained-healing-multiple-locators.md`), which widens the scope to the whole folder.
+- **Proposed fix:** support `- path (deleted)`: must not exist from `Implemented` on, must exist before; `check-scope` counts it as covered. Add a fixture / regression check, update `implementation-plans/_TEMPLATE.md` and the `/write-plan` skill.
+
+### TD-002: `agent:accept` fails when a deletion is already staged
+- **Area:** harness (`harness/agent/accept.ts`, stage "commit on main")
+- **Priority:** Medium
+- **Problem:** the stage runs `git add -- <changed files>`. A file removed with `git rm` is already gone from the index, so `git add` fails with `pathspec '<file>' did not match any files` and nothing is committed.
+- **Evidence:** first `yarn agent:accept` of REQ-009 (2026-12-10) failed on `models/ai/FailureContext.ts`; worked after `git restore --staged <file>`.
+- **Proposed fix:** use `git add -A -- <changed files>` (stages modifications, additions and deletions, staged or not). Optionally tell `/implement-plan` to delete files with `rm`, not `git rm`.
+
+### TD-003: Plans list reference-only files in Relevant Files
+- **Area:** `/write-plan` skill, `harness:check-scope`
+- **Priority:** Low
+- **Problem:** `/write-plan` puts files the plan only reads (other plans, specs, components used for breakage, `playwright.config.web.js`, `.claude/skills/debug-failure/SKILL.md`) into `## Relevant Files`. `check-scope` then accepts edits to all of them, so a forgotten local breakage (e.g. a broken locator left in a component) would not be caught by the gate.
+- **Evidence:** REQ-008 and REQ-009 plans (`BillingAddressComponent.ts`, `PaymentMethodComponent.ts`, REQ-005/006/007 plans in Relevant Files).
+- **Proposed fix:** split into "files changed" (scope) and "files read" (context only), or a `(read)` marker that `check-scope` ignores.
+
+### TD-004: Mid-chain timeout can leave kept healing patches in the source
+- **Area:** self-healing (`ai/self-healing/HealingEngine.ts`)
+- **Priority:** Medium
+- **Problem:** the parent's test timeout is extended by `healingTimeoutPerRetryMs × maxHealingRetries` (180 s). If Playwright kills the worker in the middle of a chain, `restoreAll()` / `finally` do not run, so patches kept so far stay in the source (with `.bak` files and possibly `.healing.lock` files until the 5-minute stale timeout).
+- **Evidence:** REQ-009 plan, Risks › Timeout. Same exposure existed with one attempt before REQ-009, but chaining makes it longer.
+- **Proposed fix:** measure real chain durations; options are a larger per-attempt budget, a deadline check before each attempt (stop and restore when the remaining time is too short), or a startup sweep that reports leftover `.bak` / lock files.
+
+### TD-005: Template locators are classified by strict equality
+- **Area:** self-healing (`HealingEngine.classifyRerun()`)
+- **Priority:** Low (human decision H2 in REQ-009: keep it simple, revisit if it causes problems)
+- **Problem:** a rerun's `failedLocator` is the filled selector (e.g. `#shippingoption_2`) while the patch's `newValue` is the template (`#shippingoption_dynamicIndex`). A wrong template patch is classified "next failure" and kept; the next attempt corrects it or the budget runs out and everything is restored. Cost: one extra attempt and two patches for one field in `HealingResult.patches`.
+- **Proposed fix:** compare with `dynamic<Name>` tokens as wildcards (the same matching `SourceCodeCollector.findDeclaring()` already uses).
+
+### TD-006: Dead code in the self-healing area
+- **Area:** `models/pages/FailedLocatorManager.ts`, `ai/self-healing/PatchApplier.ts`, `config/framework.config.ts`
+- **Priority:** Low
+- **Problem:** `FailedLocatorManager.collect()` (old folder layout without the project name) and `PatchApplier.apply(artifactFolder)` (reads `locator.patch.json`, `frameworkConfig.locatorPath_json`) are never called. They still have to be kept in sync with type changes (REQ-009 had to fill new `Metadata` fields in `collect()`).
+- **Evidence:** `grep -rn "PatchApplier.apply(\|locatorPath_json\|\.collect(page"` finds only the definitions.
+- **Proposed fix:** remove both methods and `locatorPath_json` (deleting code in guarded self-healing files needs approval).
+
+## Resolved
+
+_None yet._
