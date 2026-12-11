@@ -47,6 +47,14 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Evidence:** `grep -rn "PatchApplier.apply(\|locatorPath_json\|\.collect(page"` finds only the definitions.
 - **Proposed fix:** remove both methods and `locatorPath_json` (deleting code in guarded self-healing files needs approval).
 
+### TD-007: Keep verified patches when a healing chain does not end HEALED
+- **Area:** self-healing (`ai/self-healing/HealingEngine.ts`, `models/ai/HealingResult.ts`, `.claude/rules/self-healing.md`)
+- **Priority:** Medium (human request, 2026-12-11)
+- **Problem:** since REQ-009, a chain that ends `MANUAL` / `FAILED` (budget exhausted, lock held by another worker) restores every touched file, including patches whose rerun got past the patched locator and failed at a different point. Those correct patches are thrown away, and the next run spends its budget (and OpenAI calls) on the same locators again. Example: three broken locators with `maxHealingRetries: 2` never heal, while keeping A and B would let the next run start at C.
+- **Feasibility:** small change. A wrong patch (rerun still fails on the patched locator / no rerun metadata, validator / verify error) is already undone on its own. Remove `restoreAll()` from the `MANUAL` / `FAILED` paths so `state.patches` stay; keep restore-all only for an unexpected engine error. Report the kept patches on `FAILED` / `MANUAL` too (`HealingResult.patches`, console, summary), keep the `.bak` files for review, and reword the rule "Never keep a partial chain".
+- **Risks:** (1) getting past locator A proves it matches *an* element, not the *right* one — a wrong click can make the test fail later at B, so A would stay wrong; a full passing rerun (end assertions) catches this, a partial chain does not. (2) TD-005 makes "failed at a different point" less reliable for template locators. (3) The test still fails while the source is changed — fine under `yarn agent:execute` (patches left uncommitted for review), surprising in a plain or CI run.
+- **Proposed fix:** a `frameworkConfig` switch (e.g. `keepVerifiedPatchesOnFailure`, default `false` to keep today's behaviour), or enable it only for `yarn agent:execute`; on `FAILED` / `MANUAL` log the kept patches clearly and leave the `.bak` files.
+
 ## Resolved
 
 _None yet._
