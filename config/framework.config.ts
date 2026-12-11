@@ -14,5 +14,7 @@ export const frameworkConfig = {
     healingRerunOutputFolder: "test-results/healing-rerun",
     healingRerunArtifactFolderPrefix: "rerun-attempt-",
     healingAttemptFileSuffix: ".attempt-",
+    healingRerunOutputTailChars: 3000,
+    healingFeedbackMaxChars: 4000,
     imageDetail: "high" as const
 };

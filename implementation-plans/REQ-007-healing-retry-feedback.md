@@ -1,6 +1,6 @@
 # Implementation Plan: Self-Healing Retries Learn from the Previous Attempt
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-007-healing-retry-feedback.md
 
 ## Objective
@@ -176,11 +176,54 @@ OpenAI plan review: `implementation-review/REQ-007-healing-retry-feedback.plan.j
 
 ## Implementation Notes
 
+Implemented in an interactive session. Changed: `ai/self-healing/promptBuilder.ts` (`PreviousAttempt`, optional `previousAttempts`, private `formatPreviousAttempts()` with the per-attempt bound; the existing template is unchanged), `ai/self-healing/FailureAnalyzer.ts` (`analyze(folder, previousAttempts = [])`, request untouched), `ai/self-healing/TestRerunner.ts` (rolling output buffer next to the pipes, ANSI-free tail in the rejection), `ai/self-healing/HealingEngine.ts` (`ChainState.failedAttempts`, `recordFailure()`, the three recording points, detailed failed-rerun wording set after `classifyRerun()`, attempt log line), `config/framework.config.ts` (`healingRerunOutputTailChars: 3000`, `healingFeedbackMaxChars: 4000`), `.claude/rules/self-healing.md` (step 4 feedback bullet, rerun-tail text, `analyze(folder, previousAttempts)`, step 5 wording).
+
+Deviations:
+- D1: The rerunner child prints 200 coloured lines (~9 000 chars) instead of 10 000 chars; it still exceeds the 3 000-char tail, so the bound is exercised. Scripts and logs live in the session scratchpad (`<scratch>`).
+
+Gates (after the final change):
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:check-arch` (step 2 list) — PASSED.
+- `yarn harness:check-scope implementation-plans/REQ-007-healing-retry-feedback.md` — PASSED (6 changed files).
+- `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files.
+- Step 3 greps: `reasoning: { effort: analysisReasoningEffort }` 1; `temperature` no match; `buildPrompt(metadata, html, component, previousAttempts)` 1; `HEALING_RERUN: "true", HEALING_RERUN_ARTIFACT_FOLDER: artifactFolder` 1; `pipe(process.std` 2; the two config keys 2; the three rerun prefixes 3; `Patch/rerun failed on attempt` 2; `AI analysis failed on attempt` 1; `git diff --stat` of `ai/self-healing/prompts`, `AIResponseValidator.ts`, `PatchVerifier.ts`, `models/ai`, `harness/reporters` empty.
+
+Tests:
+- Step 4 `yarn tsx <scratch>/req007-prompt.mts` — `OK` unchanged (working tree with and without `[]` === HEAD copy), with-proposal, no-proposal, bounded; `ALL OK`.
+- Step 5 `yarn tsx <scratch>/req007-engine.mts` — `OK` validator, old-not-found, verify, rerun-same, no-metadata, analysis-error, next-failure, folder-isolation, manual, budget-analysis, budget-rerun, budget-no-metadata, budget-validator, budget-next, bounded; `ALL OK`; no change under `models/`.
+- Step 6 `yarn tsx <scratch>/req007-rerunner.mts` — `OK` failing-child (message starts `Rerun failed with exit code 3`, contains `ERR-END`, no ANSI, tail ≤ 3000, output still piped incl. the `true|<folder>` env line), passing-child; `ALL OK`.
+- Step 7 first run: `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 3 passed, 1 failed (`@Smoke | Test Cash On Delivery Checkout`), `harness-results/tests/2026-12-11T02-52-00-778Z.json`. Cause: environment — the order-details link resolved and the click completed (`click action done`), then `waiting for scheduled navigations to finish` timed out on demowebshop; healing was off, so none of the changed code ran. Rerun without a code change (fix round 1).
+- Step 8 (healing on, OpenAI, `firstNameInputSel` broken): start 2026-12-11T02:53:44Z — exit 0, `1 passed (57.7s)`, child `1 passed (24.7s)`, `HEALED on attempt 1 | #BillingNewAddress_FirstNameX → #BillingNewAddress_FirstName (…)`; `grep -c "Previous attempts" <folder>/prompt.txt` = 0; `summary.json` `run.startedAt` 2026-12-11T02:53:45.077Z, `passed` / `HEALED`. No retry was needed, so the live feedback path did not run (covered by step 5). File restored, `.bak` deleted.
+- Step 7 final run: `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-11T02-55-00-752Z.json`.
+
 ## Human Code Review Notes
 
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-007-healing-retry-feedback.code.json`, verdict `APPROVE` (VERIFICATION 1).
+- C1 Accepted (verification passed, no code change): ran `yarn tsx <scratch>/req007-evidence.mts`, which drives the real `HealingEngine.handle()`, the real `buildPrompt()` (the `analyze` stub only replaces the OpenAI request and writes `prompt.txt` from the folder's `metadata.json` / `dom.html` / `component.ts`, as `FailureAnalyzer` does) and the real `TestRerunner.run()` with a real node child that writes a rerun `metadata.json` (`failedLocator` = the proposal) and prints ~100 ANSI-coloured lines plus the Playwright-style error, exit 1; the second rerun exits 0. All 7 checks `OK`: result `HEALED` on attempt 2; `prompt.attempt-1.txt` has no *Previous attempts*; attempt 2's `prompt.txt` has the section with attempt 1's proposal (`newValue: #wrong1`) and `Failure: Rerun still failed on the patched locator: Rerun failed with exit code 1` followed by `--- rerun output (last 3000 chars) ---` and the child's `waiting for locator('#opc-billing').locator('#wrong1')`; no ANSI escape in the prompt or in the `[HealingEngine] Patch/rerun failed on attempt 1/2: …` line (which carries `1 failed`); console shows `[HealingEngine] Attempt 2 sends 1 previous attempt(s) on this folder.`; the child output was still piped. The section was saved as `<scratch>/evidence/attempt-2-previous-attempts-section.txt`. A healing-enabled live run cannot force a wrong first proposal, so this script is the retry-path evidence (Implementation Notes step 8 records the live run, which healed on attempt 1).
+
 ## Commit Message
+
+```text
+Implement REQ-007: healing retries learn from the previous attempt
+
+- HealingEngine records, per analysed folder, each failed attempt
+  (analysis error, validator / apply / verify error, rerun still
+  failing on the patched locator or leaving no metadata) and sends
+  the list to the next FailureAnalyzer.analyze() on that folder.
+- buildPrompt() appends a "Previous attempts" section (do not repeat,
+  no higher confidence without new evidence, else MANUAL) only when
+  the list is not empty; each failure is bounded (4000 chars).
+- TestRerunner rejects with the last 3000 chars of the child output,
+  ANSI removed, still piped to the console.
+- FAILED reasons use the same wording as the prompt (Rerun still
+  failed on the patched locator / left no failure record / failed at
+  a different point); console lines are unchanged.
+- .claude/rules/self-healing.md documents the feedback and the tail.
+
+OpenAI code review: APPROVE, C1 verified. 4 Day25 passed.
+```
 
 ## Relevant Files
 

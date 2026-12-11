@@ -6,7 +6,7 @@ import type { ReasoningEffort } from "openai/resources/shared";
 import { frameworkConfig } from "../../config/framework.config.js";
 import { FailureAnalysis } from "../../models/ai/AIAnalysis.js";
 import { Metadata } from "./Metadata.js";
-import { buildPrompt } from "./promptBuilder.js";
+import { buildPrompt, PreviousAttempt } from "./promptBuilder.js";
 import { FAILURE_ANALYSIS_PROMPT as FAILURE_ANALYSIS_PROMPT } from "./prompts/FailureAnalysisPrompt.js";
 import MarkdownReport from "./MarkdownReport.js";
 
@@ -24,7 +24,7 @@ const analysisReasoningEffort = (process.env.OPEN_ANALYSIS_REASONING_EFFORT || "
 
 export default class FailureAnalyzer {
 
-    public async analyze(folder: string): Promise<FailureAnalysis> {
+    public async analyze(folder: string, previousAttempts: PreviousAttempt[] = []): Promise<FailureAnalysis> {
         const metadata: Metadata = JSON.parse(
             fs.readFileSync(
                 path.join(folder, frameworkConfig.metadataName),
@@ -47,7 +47,7 @@ export default class FailureAnalyzer {
             "utf8"
         );
 
-        const textPrompt = buildPrompt(metadata, html, component);
+        const textPrompt = buildPrompt(metadata, html, component, previousAttempts);
 
         fs.writeFileSync(
             path.join(folder, frameworkConfig.promtName),

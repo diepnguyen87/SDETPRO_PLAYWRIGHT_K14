@@ -108,7 +108,16 @@ On each call:
    tracks only the current folder and its metadata (starts with the collector's folder). Per attempt:
    - Same-folder retry: the previous attempt's `prompt.txt` / `ai-response.*` in that folder are renamed to
      `<name><frameworkConfig.healingAttemptFileSuffix><k>.<ext>` first, so no attempt overwrites another's files
-   - `FailureAnalyzer.analyze(folder)` → `FailureAnalysis`
+   - Previous-attempts feedback: the chain keeps, per folder, the attempts that failed on it (analysis error;
+     validator / apply / verify error; a rerun that still fails on the patched locator or left no
+     `metadata.json`), each with its number, the proposal (`field` / `oldValue` / `newValue` /
+     `patchConfidence`) when there was one, and the failure message (the same text as the `FAILED` reason's
+     `last attempt:` part). `FailureAnalyzer.analyze(folder, previousAttempts)` passes them to `buildPrompt()`,
+     which appends a *Previous attempts* section (do not repeat, no higher confidence without new evidence,
+     otherwise `MANUAL`) only when the list is not empty — the first prompt on a folder is unchanged. A kept
+     patch is not a failure: the rerun folder starts with no previous attempts. Each failure message is
+     bounded by `frameworkConfig.healingFeedbackMaxChars`
+   - `FailureAnalyzer.analyze(folder, previousAttempts)` → `FailureAnalysis`
    - Attach AI response JSON to Playwright test report (`AI Analysis — <failureSource> (attempt n)`)
    - If `patchType === MANUAL` → log root cause + reason, restore every touched file, return `MANUAL`
    - `AIResponseValidator.validate()` — requires `field`, `oldValue`, `newValue`, `rootCause`,
@@ -126,7 +135,9 @@ On each call:
      own output folder per rerun, because Playwright empties its output folder at start and the parent's in-progress trace lives in `test-results/`)
    - `TestRerunner.run(command, rerunFolder)` — removes a stale `rerunFolder`
      (`<folder>/<frameworkConfig.healingRerunArtifactFolderPrefix><n>`), spawns the child with
-     `HEALING_RERUN=true` and `HEALING_RERUN_ARTIFACT_FOLDER=<rerunFolder>`
+     `HEALING_RERUN=true` and `HEALING_RERUN_ARTIFACT_FOLDER=<rerunFolder>`; on a non-zero exit it rejects with
+     `Rerun failed with exit code <n>` plus the last `frameworkConfig.healingRerunOutputTailChars` characters of
+     the child's stdout/stderr (ANSI codes removed); the output is still piped to the parent console
      - Child passes → return `HEALED` with every kept patch, release all locks
      - Child fails, its `metadata.json` `failedLocator === newValue` or no `metadata.json` → undo only this
        patch (file back to its content before the attempt), next attempt on the same folder
@@ -135,7 +146,12 @@ On each call:
    - A validator / verifier / apply error → undo this attempt's patch if applied, next attempt on the same folder
 5. Budget exhausted → restore every touched file, return `FAILED` (reason lists the kept patches and the
    last failure), release all locks. Only a passing rerun keeps patches; `MANUAL` / `FAILED` / an
-   unexpected engine error restore every file backed up in the call
+   unexpected engine error restore every file backed up in the call. The reason's
+   `last attempt:` part uses the same wording as the prompt — `Rerun still failed on the patched locator: <msg>` /
+   `Rerun left no failure record: <msg>` (patch undone), `Rerun failed at a different point: <msg>` (patch kept),
+   `Patch/rerun failed: <msg>` (validator / apply / verify error), `AI analysis failed: <msg>`; the console lines
+   (`[HealingEngine] Patch/rerun failed on attempt n/m: …`, `[HealingEngine] AI analysis failed on attempt n: …`)
+   are unchanged
 
 ---
 

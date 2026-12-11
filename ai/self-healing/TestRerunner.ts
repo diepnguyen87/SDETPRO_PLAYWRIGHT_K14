@@ -1,5 +1,8 @@
 import fs from "fs";
 import { exec } from "child_process";
+import { frameworkConfig } from "../../config/framework.config.js";
+
+const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
 
 export default class TestRerunner {
 
@@ -22,13 +25,26 @@ export default class TestRerunner {
             child.stdout?.pipe(process.stdout);
             child.stderr?.pipe(process.stderr);
 
+            // Keep a bounded tail of the child output so a failed rerun carries its reason
+            const tailChars = frameworkConfig.healingRerunOutputTailChars;
+            let output = "";
+            const keep = (chunk: string | Buffer) => {
+                output = (output + chunk.toString()).slice(-2 * tailChars);
+            };
+            child.stdout?.on("data", keep);
+            child.stderr?.on("data", keep);
+
             child.on("close", code => {
                 if (code === 0) {
                     console.log("Rerun passed.");
                     resolve();
                 } else {
+                    const tail = output.replace(ANSI, "").slice(-tailChars).trim();
                     reject(
-                        new Error(`Rerun failed with exit code ${code}`)
+                        new Error(
+                            `Rerun failed with exit code ${code}` +
+                            (tail ? `\n--- rerun output (last ${tailChars} chars) ---\n${tail}` : "")
+                        )
                     );
                 }
             });

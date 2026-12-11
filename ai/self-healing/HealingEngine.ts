@@ -13,6 +13,7 @@ import TestRerunner from "./TestRerunner.js";
 import HealingLock from "./HealingLock.js";
 import { frameworkConfig } from "../../config/framework.config.js";
 import { Metadata } from "./Metadata.js";
+import { PreviousAttempt } from "./promptBuilder.js";
 
 // One failure = one artifact folder; its metadata.json is read once
 interface FailureRecord {
@@ -26,6 +27,7 @@ interface ChainState {
     pristine:      Set<string>;           // normalized sourceFile of every file backed up
     patches:       HealingPatch[];        // kept patches, in order
     analysedBy:    Map<string, number>;   // folder → last attempt that analysed it
+    failedAttempts: Map<string, PreviousAttempt[]>;   // folder → attempts that failed on it (prompt feedback)
     lastAnalysis?: FailureAnalysis;
     lastError:     string;
 }
@@ -99,6 +101,7 @@ export default class HealingEngine {
             pristine:   new Set(),
             patches:    [],
             analysedBy: new Map(),
+            failedAttempts: new Map(),
             lastError:  ""
         };
 
@@ -220,14 +223,20 @@ export default class HealingEngine {
         }
         state.analysedBy.set(folder, attempt);
 
+        const previousAttempts = state.failedAttempts.get(folder) ?? [];
+        if (previousAttempts.length > 0) {
+            console.log(`[HealingEngine] Attempt ${attempt} sends ${previousAttempts.length} previous attempt(s) on this folder.`);
+        }
+
         let analysis: FailureAnalysis;
 
         try {
-            analysis = await new FailureAnalyzer().analyze(folder);
+            analysis = await new FailureAnalyzer().analyze(folder, previousAttempts);
         } catch (analyzerError) {
             const msg = (analyzerError as Error).message;
             console.error(`[HealingEngine] AI analysis failed on attempt ${attempt}: ${msg}`);
             state.lastError = `AI analysis failed: ${msg}`;
+            this.recordFailure(state, folder, attempt, undefined, state.lastError);
             return { next: "same" };
         }
         state.lastAnalysis = analysis;
@@ -313,15 +322,19 @@ export default class HealingEngine {
             } catch (rerunError) {
                 const msg = (rerunError as Error).message;
                 console.error(`[HealingEngine] Patch/rerun failed on attempt ${attempt}/${maxRetries}: ${msg}`);
-                state.lastError = `Patch/rerun failed: ${msg}`;
 
                 const next = this.classifyRerun(rerunFolder, analysis.newValue);
                 if (next === "same") {
+                    state.lastError = fs.existsSync(path.join(rerunFolder, frameworkConfig.metadataName))
+                        ? `Rerun still failed on the patched locator: ${msg}`
+                        : `Rerun left no failure record: ${msg}`;
+                    this.recordFailure(state, folder, attempt, analysis, state.lastError);
                     fs.writeFileSync(sourceFile, beforePatch, "utf8");
                     console.log(`[HealingEngine] Patch undone on attempt ${attempt} (rerun failed on the patched locator).`);
                     return { next: "same" };
                 }
 
+                state.lastError = `Rerun failed at a different point: ${msg}`;
                 state.patches.push(patch);
                 console.log(
                     `[HealingEngine] Patch kept on attempt ${attempt}` +
@@ -352,6 +365,7 @@ export default class HealingEngine {
                 `[HealingEngine] Patch/rerun failed on attempt ${attempt}/${maxRetries}: ${msg}`
             );
             state.lastError = `Patch/rerun failed: ${msg}`;
+            this.recordFailure(state, folder, attempt, analysis, state.lastError);
 
             // Undo only this attempt's patch; earlier kept patches stay
             if (beforePatch !== null) {
@@ -394,6 +408,28 @@ export default class HealingEngine {
             const { name: base, ext } = path.parse(name);
             fs.renameSync(file, path.join(folder, `${base}${frameworkConfig.healingAttemptFileSuffix}${attempt}${ext}`));
         }
+    }
+
+    // Remember a failed attempt on this folder; the next attempt on it sends the list to the AI
+    private static recordFailure(
+        state:    ChainState,
+        folder:   string,
+        attempt:  number,
+        analysis: FailureAnalysis | undefined,
+        failure:  string
+    ): void {
+        const entry: PreviousAttempt = { attempt, failure };
+        if (analysis) {
+            entry.proposal = {
+                field:           analysis.field,
+                oldValue:        analysis.oldValue,
+                newValue:        analysis.newValue,
+                patchConfidence: analysis.patchConfidence
+            };
+        }
+        const list = state.failedAttempts.get(folder) ?? [];
+        list.push(entry);
+        state.failedAttempts.set(folder, list);
     }
 
     // Restore every file backed up in this chain to its pre-healing content
