@@ -56,6 +56,14 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Risks:** (1) getting past locator A proves it matches *an* element, not the *right* one — a wrong click can make the test fail later at B, so A would stay wrong; a full passing rerun (end assertions) catches this, a partial chain does not. (2) TD-005 makes "failed at a different point" less reliable for template locators. (3) The test still fails while the source is changed — fine under `yarn agent:execute` (patches left uncommitted for review), surprising in a plain or CI run.
 - **Proposed fix:** a `frameworkConfig` switch (e.g. `keepVerifiedPatchesOnFailure`, default `false` to keep today's behaviour), or enable it only for `yarn agent:execute`; on `FAILED` / `MANUAL` log the kept patches clearly and leave the `.bak` files.
 
+### TD-008: `.bak` is overwritten by a later run when kept patches are in the file
+- **Area:** self-healing (`ai/self-healing/BackupManager.ts`, `HealingEngine` backup step)
+- **Priority:** Low (only with `keepVerifiedPatchesOnFailure` on, REQ-010)
+- **Problem:** `BackupManager.create()` copies a file to `<file>.bak` the first time a `handle()` call touches it. With `keepVerifiedPatchesOnFailure` on, run 1 can end `FAILED` with kept patches in the file and its `.bak` holding the original. Run 2 then backs the file up again, so `.bak` now holds run 1's patched content and the original is only in git. `diff <file>.bak <file>` no longer shows run 1's patches, and `.bak` cannot restore the original.
+- **Evidence:** REQ-010 plan, Risks › `.bak` overwritten by the next run.
+- **Workaround:** review with `git diff` (the original is in git as long as nothing is committed between runs); `yarn agent:execute` starts from a clean tree.
+- **Proposed fix:** do not overwrite an existing `.bak` (keep the oldest), or name backups per run (e.g. `<file>.<timestamp>.bak`) and clean them up after review.
+
 ## Resolved
 
 _None yet._
