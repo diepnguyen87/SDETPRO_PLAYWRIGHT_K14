@@ -62,7 +62,7 @@ A rerun that fails at a different point is not a wrong proposal: REQ-009 keeps t
 
 ## Error Cases
 - E1: When an attempt returns `MANUAL`, the loop stops without a retry and the result is `MANUAL` (unchanged).
-- E2: When the last attempt fails, the result is `FAILED` with `reason` `Patch/rerun failed: <message>` or `AI analysis failed: <message>` (the rerun message now carries the output tail).
+- E2: When the last attempt fails, the result is `FAILED`. Its `reason` describes the last attempt's failure with the same wording as the prompt: a failed rerun uses `Rerun still failed on the patched locator: <message>`, `Rerun left no failure record: <message>` or `Rerun failed at a different point: <message>` (patch kept, REQ-009) — the rerun message carries the output tail; a validator / apply / verify error keeps `Patch/rerun failed: <message>`; an analysis error keeps `AI analysis failed: <message>`.
 - E3: When a failure message is very long (e.g. a large rerun output), the text added to the prompt per attempt is bounded, so the prompt does not grow without limit.
 
 ## Test Data
