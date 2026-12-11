@@ -1,6 +1,6 @@
 # Implementation Plan: Keep Verified Patches When a Healing Chain Does Not End HEALED
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-010-keep-verified-patches-on-failure.md
 
 ## Objective
@@ -160,11 +160,49 @@ OpenAI plan review: `implementation-review/REQ-010-keep-verified-patches-on-fail
 
 ## Implementation Notes
 
+Implemented in an interactive session. Changed: `config/framework.config.ts` (`keepVerifiedPatchesOnFailure: false`), `ai/self-healing/HealingEngine.ts` (`endWithoutHeal()` as the single non-HEALED exit, `restoreFile()` split out of `restoreAll()`, budget-exhausted path routed through `endWithoutHeal()`, doc comment), `.claude/rules/self-healing.md` (step 4 MANUAL / lock bullets, step 5 switch paragraph, Healing Result `patches`, the "Never keep a partial chain" rule), `knowledge-base/technical-debt.md` (TD-007 moved to *Resolved* — "Resolved by REQ-010", per Q2).
+
+Deviations:
+- D1: Verification step 3 lists `knowledge-base/` in the "must be empty" `git diff --stat`; per the Q2 answer (yes) `knowledge-base/technical-debt.md` changes (TD-007 moved to *Resolved*), as the plan foresees.
+- D2: Scripts, logs and pre-run copies live in the session scratchpad (`<scratch>`); the committed config was saved there before the local flip and copied back afterwards (Q1 a).
+
+Gates (after the final change, everything restored):
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:check-arch` — PASSED.
+- `yarn harness:check-scope implementation-plans/REQ-010-keep-verified-patches-on-failure.md` — PASSED (4 changed files).
+- `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files.
+- Step 3 greps: `keepVerifiedPatchesOnFailure: false` 1 match in the config; in `HealingEngine.ts` only the `frameworkConfig.keepVerifiedPatchesOnFailure` read (plus comments); `process.env` only `HEALING_RERUN` (×2), `HEALING_RERUN_ARTIFACT_FOLDER`, `SELF_HEALING_DISABLED`; `restoreAll(state)` 2 (engine-error `catch`, `endWithoutHeal()`); `git diff --stat` of `models/ tests/ harness/ FailureAnalyzer.ts TestRerunner.ts BackupManager.ts playwright.config.web.js package.json` empty, `knowledge-base/` only `technical-debt.md` (D1). `git diff config/framework.config.ts` shows only `+    keepVerifiedPatchesOnFailure: false,`.
+
+Tests:
+- Step 4 `yarn tsx <scratch>/req010-keep.mts` — `OK` budget, manual, locked, engine-error, first-fails (each `off` and `on`), wrong-then-budget, validator-then-manual, verify-then-budget, undone-file (`on`); `ALL OK`; no change under `models/`.
+- Step 5 (switch `true` locally, Q1 a; first name + last name + `creditCardSel` broken): start 2026-12-11T12:39:48Z — exit 1; `Patch kept on attempt 1` (first name, next failure last name), `Patch kept on attempt 2` (last name, next failure `input[value='Payments.ManualX']`), `Max retries (2) exhausted.`, `Kept 2 verified patch(es) after FAILED: …FirstNameX → …FirstName; …LastNameX → …LastName`; the parent test failed with its original `waiting for locator('#opc-billing').locator('#BillingNewAddress_FirstNameX')`; `BillingAddressComponent.ts` has both locators fixed, `PaymentMethodComponent.ts` `cmp`-equal to its pre-run copy (still `Payments.ManualX`); `BillingAddressComponent.ts.bak` `cmp`-equal to the pre-run copy; `summary.json` `failed` / `FAILED`, `sourceChanges` lists `BillingAddressComponent.ts` (and its `.bak`).
+- Step 6 run 2 (no reset): start 2026-12-11T12:41:35Z — exit 0, `1 passed (1.0m)`, `HEALED on attempt 1 | input[value='Payments.ManualX'] → #paymentmethod_2 (models/components/checkout/PaymentMethodComponent.ts)`; no `X` breakage left; `summary.json` `passed` / `HEALED`. Both files restored from git, `.bak` deleted, config copied back to the committed version (`false`).
+- Step 6 switch off (same three breakages): start 2026-12-11T12:42:46Z — exit 1; two `Patch kept` lines, `Max retries (2) exhausted.`, `Restored models/components/checkout/BillingAddressComponent.ts to its pre-healing content.`, no `Kept` line; both files `cmp`-equal to their pre-run copies. Restored from git, `.bak` deleted.
+- Step 8 `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-11T12-44-24-172Z.json`.
+
 ## Human Code Review Notes
 
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-010-keep-verified-patches-on-failure.code.json`, verdict `APPROVE`, 0 findings. No code change.
+
 ## Commit Message
+
+```text
+Implement REQ-010: keep verified patches when healing fails
+
+- frameworkConfig.keepVerifiedPatchesOnFailure (default false, set
+  only by a human; no env / CLI override).
+- HealingEngine.endWithoutHeal() is the single exit of a chain that
+  is not HEALED: off restores every touched file as before; on keeps
+  the patches whose rerun failed at a different point, restores files
+  without a kept patch, keeps the .bak files, logs "Kept <n> verified
+  patch(es) after <status>" and returns them in patches. An engine
+  error still restores everything.
+- .claude/rules/self-healing.md documents the switch; TD-007 resolved.
+
+OpenAI code review: APPROVE, 0 findings. 4 Day25 passed.
+```
 
 ## Relevant Files
 

@@ -119,13 +119,14 @@ On each call:
      bounded by `frameworkConfig.healingFeedbackMaxChars`
    - `FailureAnalyzer.analyze(folder, previousAttempts)` → `FailureAnalysis`
    - Attach AI response JSON to Playwright test report (`AI Analysis — <failureSource> (attempt n)`)
-   - If `patchType === MANUAL` → log root cause + reason, restore every touched file, return `MANUAL`
+   - If `patchType === MANUAL` → log root cause + reason, return `MANUAL` (touched files restored, or kept
+     patches kept — see step 5)
    - `AIResponseValidator.validate()` — requires `field`, `oldValue`, `newValue`, `rootCause`,
      `patchType`; gates on `patchConfidence ≥ 80`; `field` and `oldValue` must exist in the source file;
      `newValue` must keep the same placeholder tokens (`dynamic<Name>`) as `oldValue`, so a template
      locator is never patched into one caller's hardcoded value
    - A source file not yet touched in this call: `HealingLock.acquire()` (held by another worker →
-     restore every touched file, return `FAILED` "Source file locked by another worker: <file>"), then
+     return `FAILED` "Source file locked by another worker: <file>", files handled as in step 5), then
      `BackupManager.create(sourceFile)` once — `<file>.bak` keeps the pre-healing content. Locks and
      backups are keyed by the normalized `sourceFile`
    - `PatchApplier.applyToSource()` — replaces `oldValue` → `newValue` in source
@@ -144,9 +145,16 @@ On each call:
      - Child fails elsewhere (any other `failedLocator`, incl. `""` for an assertion) → keep the patch,
        next attempt on the rerun folder (its `component.ts` is the patched source)
    - A validator / verifier / apply error → undo this attempt's patch if applied, next attempt on the same folder
-5. Budget exhausted → restore every touched file, return `FAILED` (reason lists the kept patches and the
-   last failure), release all locks. Only a passing rerun keeps patches; `MANUAL` / `FAILED` / an
-   unexpected engine error restore every file backed up in the call. The reason's
+5. Budget exhausted → return `FAILED` (reason lists the kept patches and the last failure), release all locks.
+   End of a chain that is not `HEALED` (`MANUAL`, `FAILED` from the budget or a lock), decided by
+   `frameworkConfig.keepVerifiedPatchesOnFailure` (default `false`; only a human sets it to `true` in
+   `config/framework.config.ts` — no environment or CLI override, also under `yarn agent:execute`):
+   - off → every file backed up in the call is restored (no `patches` in the result)
+   - on, with kept patches (rerun failed at a different point) → those patches stay in their files, files
+     without a kept patch are restored, every `.bak` stays, the console logs
+     `[HealingEngine] Kept <n> verified patch(es) after <status>: <file>: <old> → <new>; …`, the result carries
+     `patches`, and the test still fails with its original error. A wrong patch is still undone at once
+   - an unexpected engine error restores every touched file whatever the switch. The reason's
    `last attempt:` part uses the same wording as the prompt — `Rerun still failed on the patched locator: <msg>` /
    `Rerun left no failure record: <msg>` (patch undone), `Rerun failed at a different point: <msg>` (patch kept),
    `Patch/rerun failed: <msg>` (validator / apply / verify error), `AI analysis failed: <msg>`; the console lines
@@ -182,7 +190,8 @@ rootCause?:           string
 patchType?:           string
 rootCauseConfidence?: number
 patchConfidence?:     number
-patches?:             HealingPatch[]   HEALED only, in order: { sourceFile, field, oldValue, newValue }
+patches?:             HealingPatch[]   HEALED, or MANUAL / FAILED with keepVerifiedPatchesOnFailure on and
+                                       patches kept; in order: { sourceFile, field, oldValue, newValue }
 reason?:              string
 retryCount:           number
 ```
@@ -239,8 +248,10 @@ retryCount:           number
   a rerun process collects only with a rerun folder and never calls `handle()`.
 - **Never write into the parent's artifact folder in a rerun process** — the child collects only into
   `HEALING_RERUN_ARTIFACT_FOLDER`; `/debug-failure` and the chain rely on the parent's files.
-- **Never keep a partial chain** — only a passing rerun proves the patches; every touched file is
-  restored otherwise.
+- **Never keep a partial chain** unless `keepVerifiedPatchesOnFailure` is on — only a passing rerun proves
+  the patches; otherwise every touched file is restored. With the switch on only the kept patches stay (a wrong
+  patch is still undone at once), and an engine error still restores every file. Never turn the switch on
+  automatically (environment variable, CLI flag, runner, CI).
 - A patch must only change the failed locator — never modify surrounding code or test logic.
 - Never automatically modify assertion expected values or business logic.
 - When a self-healing patch may affect framework behavior beyond the failed locator,

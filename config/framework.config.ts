@@ -16,5 +16,6 @@ export const frameworkConfig = {
     healingAttemptFileSuffix: ".attempt-",
     healingRerunOutputTailChars: 3000,
     healingFeedbackMaxChars: 4000,
+    keepVerifiedPatchesOnFailure: false,
     imageDetail: "high" as const
 };

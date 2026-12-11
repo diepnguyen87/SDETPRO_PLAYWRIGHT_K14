@@ -71,7 +71,8 @@ export default class HealingEngine {
      * - Skips healing when SELF_HEALING_DISABLED=true.
      * - Prevents recursive healing when running inside a healing rerun.
      * - Acquires a file-system lock before modifying any source file.
-     * - Keeps patches only when a rerun passes; restores every touched file otherwise.
+     * - Keeps patches when a rerun passes; on MANUAL / FAILED restores every touched file, or keeps the
+     *   verified patches when frameworkConfig.keepVerifiedPatchesOnFailure is on; an engine error always restores.
      */
     public static async handle(
         folder:   string,
@@ -169,15 +170,13 @@ export default class HealingEngine {
             const outcome = await this.runSingleAttempt(current, testInfo, attempt, maxRetries, state);
 
             if ("status" in outcome) {
-                if (outcome.status !== "HEALED") this.restoreAll(state);
-                return outcome;
+                return outcome.status === "HEALED" ? outcome : this.endWithoutHeal(outcome, state);
             }
             if (outcome.next !== "same") current = outcome.next;
         }
 
-        // Budget exhausted — never keep a partial chain
+        // Budget exhausted — kept patches stay only with keepVerifiedPatchesOnFailure
         console.log(`[HealingEngine] Max retries (${maxRetries}) exhausted.`);
-        this.restoreAll(state);
 
         const kept = state.patches.length
             ? state.patches.map(p => `${p.sourceFile}: ${p.oldValue} → ${p.newValue}`).join("; ")
@@ -185,7 +184,7 @@ export default class HealingEngine {
         const lastFailure =
             `${current.metadata.failedLocator || "assertion"} — ${current.metadata.error.split("\n")[0]}`;
 
-        return {
+        return this.endWithoutHeal({
             status:               "FAILED",
             rootCause:            state.lastAnalysis?.rootCause,
             patchType:            state.lastAnalysis?.patchType,
@@ -195,7 +194,7 @@ export default class HealingEngine {
                 `Max attempts (${maxRetries}) exhausted; kept patches: ${kept}; ` +
                 `last failure: ${lastFailure}; last attempt: ${state.lastError}`,
             retryCount:           maxRetries
-        };
+        }, state);
     }
 
     // ─────────────────────────────────────────────────────────────────────────
@@ -432,15 +431,38 @@ export default class HealingEngine {
         state.failedAttempts.set(folder, list);
     }
 
+    // Single exit of a chain that is not HEALED: restore every touched file, or keep the
+    // verified patches (and their .bak files) when keepVerifiedPatchesOnFailure is on
+    private static endWithoutHeal(result: HealingResult, state: ChainState): HealingResult {
+        if (!frameworkConfig.keepVerifiedPatchesOnFailure || state.patches.length === 0) {
+            this.restoreAll(state);
+            return result;
+        }
+
+        const keptFiles = new Set(state.patches.map(p => p.sourceFile));
+        for (const sourceFile of state.pristine) {
+            if (!keptFiles.has(sourceFile)) this.restoreFile(sourceFile);
+        }
+        console.log(
+            `[HealingEngine] Kept ${state.patches.length} verified patch(es) after ${result.status}: ` +
+            state.patches.map(p => `${p.sourceFile}: ${p.oldValue} → ${p.newValue}`).join("; ")
+        );
+        return { ...result, patches: [...state.patches] };
+    }
+
     // Restore every file backed up in this chain to its pre-healing content
     private static restoreAll(state: ChainState): void {
         for (const sourceFile of state.pristine) {
-            try {
-                BackupManager.restore(path.resolve(sourceFile));
-                console.log(`[HealingEngine] Restored ${sourceFile} to its pre-healing content.`);
-            } catch (restoreError) {
-                console.error(`[HealingEngine] CRITICAL: Could not restore ${sourceFile}:`, restoreError);
-            }
+            this.restoreFile(sourceFile);
+        }
+    }
+
+    private static restoreFile(sourceFile: string): void {
+        try {
+            BackupManager.restore(path.resolve(sourceFile));
+            console.log(`[HealingEngine] Restored ${sourceFile} to its pre-healing content.`);
+        } catch (restoreError) {
+            console.error(`[HealingEngine] CRITICAL: Could not restore ${sourceFile}:`, restoreError);
         }
     }
 }
