@@ -9,6 +9,7 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 ### TD-001: `harness:check-plan` has no marker for a deleted file
 - **Area:** harness (`harness/checks/plan-check.ts`)
 - **Priority:** Medium
+- **Requirement:** `knowledge-base/requirements/REQ-011-plan-check-deleted-marker.md`
 - **Problem:** `## Relevant Files` accepts `- path` (must exist) and `- path (new)` (created by the plan). A file the plan deletes fails `check-plan` once it is gone ("Relevant file does not exist"), but `check-scope` still needs the deletion to be covered.
 - **Evidence:** REQ-009 deleted `models/ai/FailureContext.ts`; the plan had to list the folder `models/ai/` instead (deviation D4 in `implementation-plans/REQ-009-chained-healing-multiple-locators.md`), which widens the scope to the whole folder.
 - **Proposed fix:** support `- path (deleted)`: must not exist from `Implemented` on, must exist before; `check-scope` counts it as covered. Add a fixture / regression check, update `implementation-plans/_TEMPLATE.md` and the `/write-plan` skill.
