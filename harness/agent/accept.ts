@@ -3,7 +3,7 @@
 //   yarn agent:accept implementation-plans/<plan>.md   (Status: Accepted, set by the human)
 import fs from "node:fs";
 import path from "node:path";
-import { PROJECT_ROOT, readMarkdown } from "../checks/markdown.js";
+import { PROJECT_ROOT, isMainModule, readMarkdown } from "../checks/markdown.js";
 import { commitMessageBlock } from "../checks/plan-check.js";
 import {
     REVIEW_DIR,
@@ -21,10 +21,18 @@ const RUN_LOG_DIR = path.join("harness-results", "agent-accept");
 const BRANCH = "main";
 const CO_AUTHOR = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
 
-async function git(args: string[]): Promise<string> {
-    const result = await runCommand("git", args);
-    if (result.code !== 0) throw new StageFailure(`git ${args.join(" ")} failed: ${(result.stderr || result.stdout).trim()}`);
+async function git(args: string[], root: string = PROJECT_ROOT): Promise<string> {
+    const fullArgs = ["-C", root, ...args];
+    const result = await runCommand("git", fullArgs);
+    if (result.code !== 0) throw new StageFailure(`git ${fullArgs.join(" ")} failed: ${(result.stderr || result.stdout).trim()}`);
     return result.stdout;
+}
+
+// Stage the changed files; a deletion already staged (git rm) is in the index, and git add would reject its path
+export async function stageChanges(changed: string[], root: string = PROJECT_ROOT): Promise<void> {
+    const staged = new Set((await git(["diff", "--cached", "--name-only", "--diff-filter=D", "--", ...changed], root)).split("\n").filter(Boolean));
+    const toAdd = changed.filter(file => !staged.has(file));
+    if (toAdd.length > 0) await git(["add", "--", ...toAdd], root);
 }
 
 // The plan's "## Commit Message" block (checked by check-plan), plus the trailer
@@ -63,7 +71,7 @@ async function accept(plan: string): Promise<void> {
             const ownReview = `${REVIEW_DIR}/${path.basename(plan, ".md")}.`;
             const changed = (scope.changed as string[]).filter(file => !file.startsWith(`${REVIEW_DIR}/`) || file.startsWith(ownReview));
             if (changed.length === 0) throw new StageFailure("Nothing to commit");
-            await git(["add", "--", ...changed]);
+            await stageChanges(changed);
             await git(["commit", "-m", commitMessage(plan)]);
             runner.log.commit = (await git(["rev-parse", "--short", "HEAD"])).trim();
             return { detail: `${runner.log.commit} — ${changed.length} file(s), not pushed` };
@@ -75,11 +83,13 @@ async function accept(plan: string): Promise<void> {
     }
 }
 
-const target = process.argv.slice(2).find(arg => !arg.startsWith("--"));
+if (isMainModule(import.meta.url)) {
+    const target = process.argv.slice(2).find(arg => !arg.startsWith("--"));
 
-if (!target || !fs.existsSync(path.resolve(PROJECT_ROOT, target))) {
-    console.error("Usage: yarn agent:accept implementation-plans/<plan>.md");
-    process.exitCode = 2;
-} else {
-    void accept(path.relative(PROJECT_ROOT, path.resolve(PROJECT_ROOT, target)));
+    if (!target || !fs.existsSync(path.resolve(PROJECT_ROOT, target))) {
+        console.error("Usage: yarn agent:accept implementation-plans/<plan>.md");
+        process.exitCode = 2;
+    } else {
+        void accept(path.relative(PROJECT_ROOT, path.resolve(PROJECT_ROOT, target)));
+    }
 }

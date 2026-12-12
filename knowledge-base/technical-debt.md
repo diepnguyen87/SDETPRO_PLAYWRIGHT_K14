@@ -6,14 +6,6 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 
 ## Open
 
-### TD-002: `agent:accept` fails when a deletion is already staged
-- **Area:** harness (`harness/agent/accept.ts`, stage "commit on main")
-- **Priority:** Medium
-- **Requirement:** `knowledge-base/requirements/REQ-012-accept-staged-deletions.md`
-- **Problem:** the stage runs `git add -- <changed files>`. A file removed with `git rm` is already gone from the index, so `git add` fails with `pathspec '<file>' did not match any files` and nothing is committed.
-- **Evidence:** first `yarn agent:accept` of REQ-009 (2026-12-10) failed on `models/ai/FailureContext.ts`; worked after `git restore --staged <file>`.
-- **Proposed fix:** ~~`git add -A -- <changed files>`~~ — a probe (2026-12-12) showed `git add -A` fails the same way on a staged deletion. Leave already-staged deletions (`git diff --cached --name-only --diff-filter=D`) out of the `git add` list; they are already in the index, so the commit still contains them. Optionally tell `/implement-plan` to delete files with `rm`, not `git rm`.
-
 ### TD-003: Plans list reference-only files in Relevant Files
 - **Area:** `/write-plan` skill, `harness:check-scope`
 - **Priority:** Low
@@ -66,6 +58,15 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Problem:** `## Relevant Files` accepts `- path` (must exist) and `- path (new)` (created by the plan). A file the plan deletes fails `check-plan` once it is gone ("Relevant file does not exist"), but `check-scope` still needs the deletion to be covered.
 - **Evidence:** REQ-009 deleted `models/ai/FailureContext.ts`; the plan had to list the folder `models/ai/` instead (deviation D4 in `implementation-plans/REQ-009-chained-healing-multiple-locators.md`), which widens the scope to the whole folder.
 - **Proposed fix:** support `- path (deleted)`: must not exist from `Implemented` on, must exist before; `check-scope` counts it as covered. Add a fixture / regression check, update `implementation-plans/_TEMPLATE.md` and the `/write-plan` skill.
+
+### TD-002: `agent:accept` fails when a deletion is already staged
+- **Area:** harness (`harness/agent/accept.ts`, stage "commit on main")
+- **Priority:** Medium
+- **Resolved by:** REQ-012 (already-staged deletions are left out of `git add`; they are in the index, so the commit contains them).
+- **Requirement:** `knowledge-base/requirements/REQ-012-accept-staged-deletions.md`
+- **Problem:** the stage runs `git add -- <changed files>`. A file removed with `git rm` is already gone from the index, so `git add` fails with `pathspec '<file>' did not match any files` and nothing is committed.
+- **Evidence:** first `yarn agent:accept` of REQ-009 (2026-12-10) failed on `models/ai/FailureContext.ts`; worked after `git restore --staged <file>`.
+- **Proposed fix:** ~~`git add -A -- <changed files>`~~ — a probe (2026-12-12) showed `git add -A` fails the same way on a staged deletion, so it does not work. Leave already-staged deletions (`git diff --cached --name-only --diff-filter=D`) out of the `git add` list; they are already in the index, so the commit still contains them.
 
 ### TD-007: Keep verified patches when a healing chain does not end HEALED
 - **Area:** self-healing (`ai/self-healing/HealingEngine.ts`, `models/ai/HealingResult.ts`, `.claude/rules/self-healing.md`)

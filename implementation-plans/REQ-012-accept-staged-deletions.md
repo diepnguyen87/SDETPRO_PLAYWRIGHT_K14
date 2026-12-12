@@ -1,6 +1,6 @@
 # Implementation Plan: agent:accept Commits Deletions That Are Already Staged
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-012-accept-staged-deletions.md
 
 ## Objective
@@ -116,11 +116,50 @@ Review: `implementation-review/REQ-012-accept-staged-deletions.plan.json` — ve
 
 ## Implementation Notes
 
+Changed: `harness/agent/accept.ts` (`git(args, root)` runs `git -C <root>`; new exported `stageChanges(changed, root)`; the commit stage calls it; the CLI block runs only under `isMainModule(import.meta.url)`), `harness/agent/accept.check.ts` (new), `package.json` (`harness:test` runs the new check), `knowledge-base/technical-debt.md` (TD-002 moved to *Resolved*, proposed fix corrected).
+
+Deviations:
+- D1: The check script wraps its cases in `async function main()` + `void main()`: the project `tsconfig` does not allow top-level `await` (TS1378), which the first version used.
+- D2: Step 2/4 save the `git status --porcelain` snapshots in the session scratchpad instead of `/tmp/` (session rule); the comparison is the same.
+- D3: The failure message of `git()` now starts `git -C <root> …` (the plan foresaw this); the E2 pattern `^git .*add -- .*missing\.txt failed: .*pathspec` matches it.
+
+Gates (after the final change):
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:check-arch` — PASSED; `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files.
+- `yarn harness:check-scope implementation-plans/REQ-012-accept-staged-deletions.md` — PASSED (4 changed files).
+- `yarn harness:check-plan implementation-plans/REQ-012-accept-staged-deletions.md` — PASSED.
+
+Tests:
+- Step 3 `yarn harness:test` — exit 0: arch fixtures, summary reporter, failure report, `plan-check.check` and `accept.check` all passed; `accept.check`: PASS "mixed change set: one commit with every in-scope change" (`A new.txt`, `D a.txt` (git rm), `D b.txt` (rm), `M c.txt` (staged), `M d.txt`), PASS "mixed change set: out-of-scope changes not committed" (` M out.txt`, `?? outnew.txt` left), PASS "only staged deletions" (`D a.txt`, no `git add`), PASS "git add error" (`StageFailure`, `pathspec`).
+- Step 4 `git status --porcelain` of the project identical before and after `yarn harness:test` (AC5).
+- Step 7 `yarn agent:accept` without arguments — prints `Usage: yarn agent:accept implementation-plans/<plan>.md`, exit 2, no commit (HEAD still `26142b3`).
+- Step 8 `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-12T12-18-14-379Z.json`.
+
 ## Human Code Review Notes
 
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-012-accept-staged-deletions.code.json`, verdict `APPROVE` (VERIFICATION 1).
+- C1 Accepted (verification passed, no code change): re-ran `yarn harness:test` and kept its full output in `harness-results/req-012/harness-test.log` (gitignored, like the other run logs). Exit 0; the log has `PASS mixed change set: one commit with every in-scope change`, `PASS mixed change set: out-of-scope changes not committed`, `PASS only staged deletions`, `PASS git add error` and `accept.check — all cases passed`, after the arch-fixture, summary-reporter, failure-report and plan-check checks.
+
 ## Commit Message
+
+```text
+Implement REQ-012: agent:accept commits staged deletions
+
+- accept.ts stageChanges(): leaves deletions already staged with
+  git rm out of git add (they are in the index, and git add would
+  reject their paths); the commit still contains them. Unstaged
+  deletions, modifications and new files are added as before.
+- git() runs with -C <root>; the CLI runs only as the entry point,
+  so the new harness/agent/accept.check.ts can import stageChanges.
+- accept.check (in harness:test) builds throwaway git repos: mixed
+  change set in one commit, out-of-scope files untouched, only staged
+  deletions, git add error.
+- TD-002 resolved (git add -A does not fix it, as a probe showed).
+
+OpenAI code review: APPROVE, C1 verified. harness:test and 4 Day25 passed.
+```
 
 ## Relevant Files
 
