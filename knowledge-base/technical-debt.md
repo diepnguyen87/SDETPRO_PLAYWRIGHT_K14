@@ -9,9 +9,10 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 ### TD-002: `agent:accept` fails when a deletion is already staged
 - **Area:** harness (`harness/agent/accept.ts`, stage "commit on main")
 - **Priority:** Medium
+- **Requirement:** `knowledge-base/requirements/REQ-012-accept-staged-deletions.md`
 - **Problem:** the stage runs `git add -- <changed files>`. A file removed with `git rm` is already gone from the index, so `git add` fails with `pathspec '<file>' did not match any files` and nothing is committed.
 - **Evidence:** first `yarn agent:accept` of REQ-009 (2026-12-10) failed on `models/ai/FailureContext.ts`; worked after `git restore --staged <file>`.
-- **Proposed fix:** use `git add -A -- <changed files>` (stages modifications, additions and deletions, staged or not). Optionally tell `/implement-plan` to delete files with `rm`, not `git rm`.
+- **Proposed fix:** ~~`git add -A -- <changed files>`~~ — a probe (2026-12-12) showed `git add -A` fails the same way on a staged deletion. Leave already-staged deletions (`git diff --cached --name-only --diff-filter=D`) out of the `git add` list; they are already in the index, so the commit still contains them. Optionally tell `/implement-plan` to delete files with `rm`, not `git rm`.
 
 ### TD-003: Plans list reference-only files in Relevant Files
 - **Area:** `/write-plan` skill, `harness:check-scope`
