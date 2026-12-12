@@ -5,6 +5,7 @@ import type { ReasoningEffort } from "openai/resources/shared";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import {
     CODE_REVIEW_JSON_SCHEMA,
     PLAN_REVIEW_JSON_SCHEMA,
@@ -46,9 +47,9 @@ const RULE_FILES: Array<{ file: string; scope: RegExp }> = [
     },
 ];
 
-type RelevantFile = { path: string; isNew: boolean };
+export type RelevantFile = { path: string; marker: "new" | "deleted" | null };
 
-type ContextFile = { label: string; path: string; content: string };
+export type ContextFile = { label: string; path: string; content: string };
 
 // Code mode compares <from> with <to>, or with the working tree (plus untracked files) when <to> is absent
 type DiffBase = { from: string; to?: string; label: string };
@@ -105,8 +106,8 @@ function isSafeProjectRelativePath(filePath: string): boolean {
     );
 }
 
-// Accepts "- path", "- `path`" and either form followed by "(new)"
-function extractRelevantFiles(planContent: string): RelevantFile[] {
+// Accepts "- path", "- `path`" and either form followed by "(new)" or "(deleted)" (one marker at most)
+export function extractRelevantFiles(planContent: string): RelevantFile[] {
     const sectionMatch = planContent.match(
         /##\s+Relevant Files\s*\n([\s\S]*?)(?=\n##\s+|$)/i
     );
@@ -119,9 +120,9 @@ function extractRelevantFiles(planContent: string): RelevantFile[] {
 
     const entries = [
         ...sectionMatch[1].matchAll(
-            /^\s*[-*]\s+`?([^`\s]+)`?\s*(\(new\))?\s*$/gm
+            /^\s*[-*]\s+`?([^`\s]+)`?\s*(?:\((new|deleted)\))?\s*$/gm
         ),
-    ].map((match) => ({ path: match[1].trim(), isNew: match[2] !== undefined }));
+    ].map((match) => ({ path: match[1].trim(), marker: (match[2] ?? null) as RelevantFile["marker"] }));
 
     const uniqueEntries = entries.filter(
         (entry, index) => entries.findIndex((other) => other.path === entry.path) === index
@@ -177,20 +178,32 @@ async function collectContextFiles(): Promise<ContextFile[]> {
     for (const entry of relevantFiles) {
         if (entry.path === requirementPath || entry.path === "CLAUDE.md") continue;
 
-        if (entry.isNew) {
-            files.push({ label: "NEW FILE", path: entry.path, content: "[NEW FILE — created by this plan; it does not exist yet]" });
-            continue;
-        }
-
-        const content = await readTextFile(path.resolve(PROJECT_ROOT, entry.path));
-        files.push({
-            label: "SOURCE",
-            path: entry.path,
-            content: content ?? "[FILE COULD NOT BE READ OR DOES NOT EXIST]",
-        });
+        const content = entry.marker === "new" ? null : await readTextFile(path.resolve(PROJECT_ROOT, entry.path));
+        files.push(planRelevantFile(entry, content));
     }
 
     return files;
+}
+
+// Plan mode: how one Relevant Files entry is sent to the reviewer
+export function planRelevantFile(entry: RelevantFile, content: string | null): ContextFile {
+    if (entry.marker === "new") {
+        return { label: "NEW FILE", path: entry.path, content: "[NEW FILE — created by this plan; it does not exist yet]" };
+    }
+    if (entry.marker === "deleted") {
+        return { label: "FILE TO BE DELETED", path: entry.path, content: content ?? "[FILE TO BE DELETED — it no longer exists]" };
+    }
+    return { label: "SOURCE", path: entry.path, content: content ?? "[FILE COULD NOT BE READ OR DOES NOT EXIST]" };
+}
+
+// Code mode: how one Relevant Files entry outside the change is sent; null when it is part of the change
+export function codeRelevantFile(entry: RelevantFile, content: string | null, changed: string[]): ContextFile | null {
+    if (changed.includes(entry.path)) return null;
+    if (entry.marker === "deleted" && content !== null) {
+        return { label: "UNCHANGED SOURCE", path: entry.path, content: `[MARKED (deleted) IN THE PLAN BUT STILL EXISTS]\n${content}` };
+    }
+    const missing = entry.marker === "new" ? "[NOT CREATED — marked (new) in the plan but missing]" : "[FILE COULD NOT BE READ OR DOES NOT EXIST]";
+    return { label: "UNCHANGED SOURCE", path: entry.path, content: content ?? missing };
 }
 
 function git(args: string[]): string {
@@ -317,9 +330,8 @@ async function collectCodeContext(base: DiffBase): Promise<ContextFile[]> {
     for (const entry of relevantFiles) {
         if (changed.includes(entry.path) || entry.path === requirementPath || entry.path === "CLAUDE.md" || entry.path === planRelativePath) continue;
 
-        const content = await readAtTarget(base, entry.path);
-        const missing = entry.isNew ? "[NOT CREATED — marked (new) in the plan but missing]" : "[FILE COULD NOT BE READ OR DOES NOT EXIST]";
-        files.push({ label: "UNCHANGED SOURCE", path: entry.path, content: content ?? missing });
+        const file = codeRelevantFile(entry, await readAtTarget(base, entry.path), changed);
+        if (file) files.push(file);
     }
 
     files.push({ label: "TEST RESULTS", path: resultsPath, content: testResults });
@@ -361,6 +373,7 @@ This is a ONE-PASS review, not a conversation. Report every concrete issue now.
   Relevant Files lists every file read for the design OR changed, so a listed file without planned
   edits is intentional context, not an error.
 * NEW FILE — files the plan will create; they do not exist yet. Do not report them as missing.
+* FILE TO BE DELETED — files the plan removes; check that nothing listed still depends on them.
 
 ## Review Principles
 
@@ -440,7 +453,9 @@ This is a ONE-PASS review of the change, not a conversation. Report every concre
 * DIFF — the unified diff of the change.
 * CHANGED FILE / NEW FILE (untracked) — full content of every changed file after the change.
 * UNCHANGED SOURCE — files listed in the plan's Relevant Files that the change did not touch; context
-  for verifying that called classes and methods exist with the used signatures.
+  for verifying that called classes and methods exist with the used signatures. One that starts with
+  [MARKED (deleted) IN THE PLAN BUT STILL EXISTS] is a file the plan says to delete but the change kept:
+  a departure from the plan.
 * TEST RESULTS — machine-readable result of the implementer's final test run (self-healing disabled).
 
 ## Review Principles
@@ -568,7 +583,10 @@ async function runReview(): Promise<void> {
     console.log(`  ${path.relative(PROJECT_ROOT, markdownOutput)}`);
 }
 
-runReview().catch((error: unknown) => {
+// Run only as a CLI, so the harness checks can import the helpers above without starting a review
+const isEntryPoint = process.argv[1] !== undefined && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isEntryPoint) runReview().catch((error: unknown) => {
     console.error("AI review failed.");
 
     if (error instanceof Error) {

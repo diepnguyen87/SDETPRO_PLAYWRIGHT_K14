@@ -6,14 +6,6 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 
 ## Open
 
-### TD-001: `harness:check-plan` has no marker for a deleted file
-- **Area:** harness (`harness/checks/plan-check.ts`)
-- **Priority:** Medium
-- **Requirement:** `knowledge-base/requirements/REQ-011-plan-check-deleted-marker.md`
-- **Problem:** `## Relevant Files` accepts `- path` (must exist) and `- path (new)` (created by the plan). A file the plan deletes fails `check-plan` once it is gone ("Relevant file does not exist"), but `check-scope` still needs the deletion to be covered.
-- **Evidence:** REQ-009 deleted `models/ai/FailureContext.ts`; the plan had to list the folder `models/ai/` instead (deviation D4 in `implementation-plans/REQ-009-chained-healing-multiple-locators.md`), which widens the scope to the whole folder.
-- **Proposed fix:** support `- path (deleted)`: must not exist from `Implemented` on, must exist before; `check-scope` counts it as covered. Add a fixture / regression check, update `implementation-plans/_TEMPLATE.md` and the `/write-plan` skill.
-
 ### TD-002: `agent:accept` fails when a deletion is already staged
 - **Area:** harness (`harness/agent/accept.ts`, stage "commit on main")
 - **Priority:** Medium
@@ -56,7 +48,23 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Workaround:** review with `git diff` (the original is in git as long as nothing is committed between runs); `yarn agent:execute` starts from a clean tree.
 - **Proposed fix:** do not overwrite an existing `.bak` (keep the oldest), or name backups per run (e.g. `<file>.<timestamp>.bak`) and clean them up after review.
 
+### TD-009: Code review and accept require a test result even when a plan runs no spec
+- **Area:** `ai/review/review.ts` (code mode), `harness/agent/accept.ts`, `/write-plan` skill
+- **Priority:** Low
+- **Problem:** `yarn ai:review <plan> --mode code` stops with "Implementation Notes … cite no harness-results/tests/<timestamp>.json", and `yarn agent:accept` re-runs "the specs of the last cited test result". A plan that changes only the harness, the review CLI or docs (no Playwright spec affected) has no such result, so the implementer must run unrelated specs just to satisfy the pipeline.
+- **Evidence:** REQ-011 deviation D5 — the plan's Verification ran no spec; the Day25 specs were run with `yarn harness:run-tests` only to have a cited result.
+- **Proposed fix:** allow a plan to declare `Tests: none — <reason>` (e.g. harness-only change) and let code review / accept fall back to the gate results (or to `yarn harness:test`) in that case; or have `/write-plan` always include a regression `harness:run-tests` step so the requirement is explicit.
+
 ## Resolved
+
+### TD-001: `harness:check-plan` has no marker for a deleted file
+- **Area:** harness (`harness/checks/plan-check.ts`)
+- **Priority:** Medium
+- **Resolved by:** REQ-011 (`- path (deleted)` in Relevant Files, checked by `plan-check`, covered by `scope-check`, sent by `ai/review/review.ts`).
+- **Requirement:** `knowledge-base/requirements/REQ-011-plan-check-deleted-marker.md`
+- **Problem:** `## Relevant Files` accepts `- path` (must exist) and `- path (new)` (created by the plan). A file the plan deletes fails `check-plan` once it is gone ("Relevant file does not exist"), but `check-scope` still needs the deletion to be covered.
+- **Evidence:** REQ-009 deleted `models/ai/FailureContext.ts`; the plan had to list the folder `models/ai/` instead (deviation D4 in `implementation-plans/REQ-009-chained-healing-multiple-locators.md`), which widens the scope to the whole folder.
+- **Proposed fix:** support `- path (deleted)`: must not exist from `Implemented` on, must exist before; `check-scope` counts it as covered. Add a fixture / regression check, update `implementation-plans/_TEMPLATE.md` and the `/write-plan` skill.
 
 ### TD-007: Keep verified patches when a healing chain does not end HEALED
 - **Area:** self-healing (`ai/self-healing/HealingEngine.ts`, `models/ai/HealingResult.ts`, `.claude/rules/self-healing.md`)

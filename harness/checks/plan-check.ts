@@ -46,7 +46,7 @@ const NEW_FILE_RULES: Array<{ kind: RegExp; location: RegExp; expected: string }
     { kind: /^test-data\/.*\.json$/, location: /^test-data\/sit\/(?:[\w-]+\/)*\w+Data\.json$/, expected: "test-data/sit/**/<Name>Data.json" },
 ];
 
-type RelevantFile = { path: string; isNew: boolean };
+type RelevantFile = { path: string; marker: "new" | "deleted" | null };
 
 const COMMIT_SUBJECT_MAX = 72;
 
@@ -70,9 +70,9 @@ function commitMessageIssues(section: string | undefined): string[] {
 function parseRelevantFiles(body: string): RelevantFile[] {
     return body
         .split("\n")
-        .map(line => /^\s*-\s+`?([^`\s]+)`?\s*(\(new\))?\s*$/.exec(line))
+        .map(line => /^\s*-\s+`?([^`\s]+)`?\s*(?:\((new|deleted)\))?\s*$/.exec(line))
         .filter((match): match is RegExpExecArray => match !== null)
-        .map(match => ({ path: match[1], isNew: match[2] !== undefined }));
+        .map(match => ({ path: match[1], marker: (match[2] ?? null) as RelevantFile["marker"] }));
 }
 
 function traceabilityIds(body: string): Map<string, string> {
@@ -157,11 +157,19 @@ export function checkPlan(filePath: string): Issue[] | null {
     }
 
     const relevantFiles = parseRelevantFiles(doc.sections.get("Relevant Files") ?? "");
-    if (doc.sections.has("Relevant Files") && relevantFiles.length === 0) add(`Relevant Files must list paths as "- path" or "- path (new)"`);
+    if (doc.sections.has("Relevant Files") && relevantFiles.length === 0) add(`Relevant Files must list paths as "- path", "- path (new)" or "- path (deleted)"`);
+    const fileStatusIndex = STATUSES.indexOf(status as typeof STATUSES[number]);
     for (const entry of relevantFiles) {
         const exists = fs.existsSync(path.resolve(PROJECT_ROOT, entry.path));
-        if (!entry.isNew && !exists) add(`Relevant file does not exist (mark it "(new)" if the plan creates it): ${entry.path}`);
-        if (!entry.isNew) continue;
+        // A file the plan removes: present until implementation, gone from Implemented on
+        if (entry.marker === "deleted") {
+            if (entry.path.endsWith("/")) add(`Only a file can be marked "(deleted)": ${entry.path}`);
+            else if (fileStatusIndex < IMPLEMENTED_FROM && !exists) add(`File marked "(deleted)" does not exist: ${entry.path}`);
+            else if (fileStatusIndex >= IMPLEMENTED_FROM && exists) add(`File marked "(deleted)" still exists: ${entry.path}`);
+            continue;
+        }
+        if (entry.marker !== "new" && !exists) add(`Relevant file does not exist (mark it "(new)" if the plan creates it): ${entry.path}`);
+        if (entry.marker !== "new") continue;
         // Once implementation has started, new files are expected to exist
         if (exists && status !== undefined && STATUSES.indexOf(status as typeof STATUSES[number]) < STATUSES.indexOf("Implemented")) {
             add(`File marked "(new)" already exists: ${entry.path}`);
@@ -170,7 +178,7 @@ export function checkPlan(filePath: string): Issue[] | null {
         if (rule && !rule.location.test(entry.path)) add(`New file ${entry.path} must follow ${rule.expected}`);
     }
 
-    const newPaths = relevantFiles.filter(entry => entry.isNew).map(entry => entry.path);
+    const newPaths = relevantFiles.filter(entry => entry.marker === "new").map(entry => entry.path);
     const listed = (target: string) => relevantFiles.some(entry => entry.path === target);
     if (newPaths.some(p => /^models\/pages\/.*Page\.ts$/.test(p)) && !listed("config/pages.json")) {
         add(`A new page requires config/pages.json in Relevant Files`);

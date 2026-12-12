@@ -1,6 +1,6 @@
 # Implementation Plan: Relevant Files Support a "(deleted)" Marker
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-011-plan-check-deleted-marker.md
 
 ## Objective
@@ -165,11 +165,53 @@ Review: `implementation-review/REQ-011-plan-check-deleted-marker.plan.json` — 
 
 ## Implementation Notes
 
+Changed: `harness/checks/plan-check.ts` (`RelevantFile.marker`, regex with one optional `(new|deleted)` marker, `(deleted)` rules, AC6 message), `harness/checks/scope-check.ts` (comment only), `harness/checks/plan-check.check.ts` (new, 26 cases), `ai/review/review.ts` (`RelevantFile.marker`, exported `extractRelevantFiles()` / `planRelevantFile()` / `codeRelevantFile()` / types, reviewer instruction lines, entry-point guard around `runReview()`), `package.json` (`harness:test` runs the new check), `implementation-plans/_TEMPLATE.md`, `.claude/skills/write-plan/SKILL.md`, `CLAUDE.md` (Plan contract), `knowledge-base/technical-debt.md` (TD-001 moved to *Resolved*).
+
+Deviations:
+- D1: Verification steps 1 and 4 use `yarn harness:check-plan …` / `yarn ai:review …` without `-s`: Yarn 4 rejects `-s` ("Unsupported option name"), and `yarn <script>` prints no header, so the JSON output is the same.
+- D2: `plan-check.ts` already declares a `statusIndex` later in `checkPlan()`; the new loop uses `fileStatusIndex` (same `STATUSES.indexOf(status)` value) instead of moving that declaration.
+- D3: The before/after comparison (step 4) excludes this plan's own file, whose content and status change during implementation; all 38 other plans are identical.
+- D4: The plan-mode label for a `(deleted)` entry and the code-mode note are produced by the two helpers; `collectContextFiles()` no longer reads a `(new)` file at all (it never did: the old loop returned the placeholder before reading).
+
+- D5: Verification needs no Playwright run, but `yarn ai:review --mode code` and `yarn agent:accept` require a cited `harness-results/tests/<timestamp>.json`; the Day25 specs were run once with `yarn harness:run-tests` (healing off) as a regression check and are cited as the final run.
+- D6: `knowledge-base/technical-debt.md` also gets a new TD-009 (code review / accept require a cited test result even when a plan runs no spec — the reason for D5), at the human's request.
+
+Gates (after the final change):
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:check-arch` — PASSED; `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files.
+- `yarn harness:check-scope implementation-plans/REQ-011-plan-check-deleted-marker.md` — PASSED (9 changed files).
+- `yarn harness:check-plan implementation-plans/REQ-011-plan-check-deleted-marker.md` — PASSED once `Status: Implemented` (before that it correctly reported `File marked "(new)" already exists: harness/checks/plan-check.check.ts`).
+
+Tests:
+- Step 3 `yarn harness:test` — arch fixtures, summary reporter, failure report and `plan-check.check` all passed: 26 `PASS` (plain / new / deleted / folder / format / both / unknown markers, scope listed / unlisted, existing plans, 7 `review:` cases). Importing `ai/review/review.ts` started no review and made no OpenAI call.
+- Step 4 before/after `--json` of every `implementation-plans/*.md` (`harness-results/req-011/*.before.json` / `*.after.json`): identical for all 38 other plans (D3) — E2.
+- Step 7 `yarn ai:review implementation-plans/REQ-011-plan-check-deleted-marker.md --dry-run` — exit 0, runs as a CLI (entry-point guard), the `[label] path` list equals the baseline (`harness-results/req-011/review-dry-run.before.txt` vs `.after.txt`, char counts ignored); no OpenAI call.
+- Final run (D5): `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-12T08-33-52-039Z.json`.
+
 ## Human Code Review Notes
 
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-011-plan-check-deleted-marker.code.json`, verdict `APPROVE`, 0 findings. No code change.
+
 ## Commit Message
+
+```text
+Implement REQ-011: (deleted) marker in plan Relevant Files
+
+- plan-check: "- path (deleted)" is an entry; the file must exist
+  before Implemented and be gone from Implemented on; folders cannot
+  be marked; the format message lists all three forms.
+- scope-check keeps covering the exact deleted path (comment only).
+- ai/review/review.ts parses the marker: plan mode sends the file as
+  FILE TO BE DELETED, code mode skips it when in the diff and flags
+  it when it still exists; runReview() runs only as the entry point.
+- New harness/checks/plan-check.check.ts (26 cases) in harness:test.
+- Template, write-plan skill and CLAUDE.md document the marker;
+  TD-001 resolved, TD-009 added.
+
+OpenAI code review: APPROVE, 0 findings. harness:test and 4 Day25 passed.
+```
 
 ## Relevant Files
 

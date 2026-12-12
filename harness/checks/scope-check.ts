@@ -20,6 +20,7 @@ export function plannedPaths(planPath: string): Set<string> {
     const body = readMarkdown(planPath).sections.get("Relevant Files") ?? "";
     const paths = body
         .split("\n")
+        // The path before any trailing "(new)" / "(deleted)" marker, so a deleted file listed exactly is covered
         .map(line => /^\s*[-*]\s+`?([^`\s]+)`?/.exec(line)?.[1])
         .filter((entry): entry is string => entry !== undefined);
     return new Set([...paths, relative(planPath)]);

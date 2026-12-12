@@ -81,3 +81,4 @@ Every AC<n> and E<n> of the requirement must have a row. Use `Not automated: <re
 
 - <existing/file/path.ts>
 - <new/file/path.ts> (new)
+- <removed/file/path.ts> (deleted)
