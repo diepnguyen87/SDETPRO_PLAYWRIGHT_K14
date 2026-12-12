@@ -13,6 +13,7 @@ A plan's `## Relevant Files` accepts `- path` (the file must exist) and `- path 
 ### In Scope
 - `harness/checks/plan-check.ts`: parse `- path (deleted)` in `## Relevant Files` and check it by status (see AC2–AC4); a deleted entry is not reported as a missing relevant file.
 - `harness/checks/scope-check.ts`: a `(deleted)` entry covers the deletion of that exact path (the current parser already reads the path before the marker; keep that behaviour and cover it with a check).
+- `ai/review/review.ts` (`extractRelevantFiles()`): parse `- path (deleted)`; in plan mode send the file's current content labelled as a file the plan deletes, so the reviewer can check what still uses it; in code mode the deletion is already part of the diff.
 - A regression check script for `plan-check` (and the scope coverage) run by `yarn harness:test`, as the existing `*.check.ts` scripts are.
 - The plan format docs: `implementation-plans/_TEMPLATE.md`, `.claude/skills/write-plan/SKILL.md`, and the Plan contract line in `CLAUDE.md`.
 - `knowledge-base/technical-debt.md`: TD-001 moved to *Resolved* ("Resolved by REQ-011").
@@ -46,7 +47,8 @@ A plan's `## Relevant Files` accepts `- path` (the file must exist) and `- path 
 - [ ] AC4: A `(deleted)` entry whose path ends with `/` is reported: `Only a file can be marked "(deleted)": <path>`.
 - [ ] AC5: `scope-check` treats a deleted file listed as `- path (deleted)` as in scope, and a deleted file that is not listed (nor covered by a folder entry) as out of scope.
 - [ ] AC6: The Relevant Files format message lists all three forms (`- path`, `- path (new)`, `- path (deleted)`).
-- [ ] AC7: A regression check script covers AC1–AC5 (and that `- path` / `- path (new)` keep their current results) and is run by `yarn harness:test`.
+- [ ] AC7: A regression check script covers AC1–AC5 and the `review.ts` parsing of AC9 (and that `- path` / `- path (new)` keep their current results) and is run by `yarn harness:test`.
+- [ ] AC9: `ai/review/review.ts` accepts `- path (deleted)` in `## Relevant Files`. In plan mode the file is sent with its current content under a label that says the plan deletes it (e.g. `FILE TO BE DELETED`), or a clear placeholder when it no longer exists. In code mode a deleted file that is in the diff is not sent again; one that still exists is sent as today with a note that the plan marks it deleted. `(new)` and plain entries are sent as today.
 - [ ] AC8: `implementation-plans/_TEMPLATE.md`, `.claude/skills/write-plan/SKILL.md` and `CLAUDE.md` (Plan contract) describe the `(deleted)` marker; TD-001 is moved to *Resolved* in `knowledge-base/technical-debt.md`.
 
 ## Expected Results
