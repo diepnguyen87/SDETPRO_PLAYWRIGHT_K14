@@ -130,7 +130,7 @@ Gates = `tsc`, `check-arch`, `check-scope`, `--list`, last cited test passed. Lo
 - `yarn harness:run-tests <spec...> [--grep <title>]` — **the only way agents run specs** (healing off, `--forbid-only`, Desktop Chromium, results in `harness-results/tests/<timestamp>.json`). A `.only` fails the whole run: remove it (or report it if out of scope), never split the run.
 - `yarn harness:clean [--dry-run]` — removes `artifacts/`, `logs/`, `test-results/`, `playwright-report/`, `allure-*`; never `harness-results/`, `.auth/`, `implementation-review/`, `*.bak`, `*.healing.lock`.
 - `yarn harness:check-failure-report <file>` — validates a `/debug-failure` JSON report (location, fields, enums, cited files exist, no secrets).
-- `yarn harness:test` — regression tests for arch rules (`harness/checks/fixtures/*.fixture`, first line `// expect: R1, R5` / `R1=3` / `none`). Add a fixture when a rule changes.
+- `yarn harness:test` — regression tests for the harness itself, run manually after changing `harness/` (no AI, not in CI or runners): arch rules (`harness/checks/fixtures/**/*.fixture`, first line `// expect: R1, R5` / `R1=3` / `none`), summary reporter, failure-report check, plan/scope `(new)`/`(deleted)` markers, `agent:accept` staging (`*.check.ts`). Add a fixture when a rule changes.
 - `yarn harness:eval [--list] | <id...> | --all` — agent evals (`harness/evals/scenarios.ts`), costs Claude credits: run only on demand after changing a skill, `CLAUDE.md` or the harness; never in CI. Needs a clean tree; results in `harness-results/evals/`.
 
 Hooks: PostToolUse runs `tsc` + `arch-check` on each edited `.ts`. PreToolUse (`.claude/hooks/guard.mjs`) blocks `.env*` / `.auth/` access and asks before editing self-healing files.
