@@ -188,4 +188,4 @@ Investigate in order: locator (`artifacts/` screenshot + DOM) → test data → 
 
 ## Maintainability
 
-Naming: `*Page.ts`, `*Component.ts`, `*TestFlow.ts`, `*Data.json`. One responsibility per class. Tests independent, readable, stable. Don't guess — ask when something can't be determined from the code.
+Naming: `*Page.ts`, `*Component.ts`, `*TestFlow.ts`, `*Data.json`. One responsibility per class. Tests independent, readable, stable. Don't guess — ask when something can't be determined from the code. When explaining or reporting, state as fact only what you read or ran (paths, constant values, file names, behavior); mark anything inferred as unverified.
