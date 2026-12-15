@@ -79,6 +79,13 @@ Every AC<n> and E<n> of the requirement must have a row. Use `Not automated: <re
 
 ## Relevant Files
 
+<Only the files the plan changes, creates or deletes; files the plan only reads go in Files Read.>
+
 - <existing/file/path.ts>
 - <new/file/path.ts> (new)
 - <removed/file/path.ts> (deleted)
+
+## Files Read
+
+- <read/only/file/path.ts>
+- <read/only/folder/>

@@ -16,6 +16,7 @@ export function changedPaths(): string[] {
     return [...new Set([...git(["diff", "--name-only", "HEAD"]), ...git(["ls-files", "--others", "--exclude-standard"])])].sort();
 }
 
+// Only "## Relevant Files" puts a file in scope; "## Files Read" entries never do
 export function plannedPaths(planPath: string): Set<string> {
     const body = readMarkdown(planPath).sections.get("Relevant Files") ?? "";
     const paths = body

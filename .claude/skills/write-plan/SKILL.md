@@ -44,7 +44,8 @@ Copy `implementation-plans/_TEMPLATE.md` to `implementation-plans/REQ-<nnn>-<slu
 - *Verification* gives the exact commands (typecheck, `--list`, the specs to run, project).
 - Leave *Review Resolution* empty. Remove the template's HTML comment and all `<placeholder>` text.
 - *Open Questions*: `- Q<n>: ...` for each unknown (answers `→ A: ...` are added by the human). Write `- None` if there are none.
-- *Relevant Files*: every file read for the design or changed, new files marked `(new)`, files the plan removes marked `(deleted)` (a single file, never a folder).
+- *Relevant Files*: every file the plan changes, new files marked `(new)`, files the plan removes marked `(deleted)` (a single file, never a folder).
+- *Files Read*: every file or folder (`folder/`) read for the design but not changed, including the requirement, as `- path`, no markers, never also covered by Relevant Files. Omit the section when there is nothing to list.
 
 Write **only** this plan file. Do not edit code, test data, config or other plans.
 

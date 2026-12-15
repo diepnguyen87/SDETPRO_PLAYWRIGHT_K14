@@ -60,6 +60,7 @@ If a test fails, investigate in the `/debug-failure` order — `artifacts/{brows
 - A change that differs from the plan but stays within Relevant Files (e.g. the real locator differs from the plan's guess)
   is allowed: record it as `D<n>` in the notes.
 - A change needed **outside Relevant Files**, in the self-healing pipeline, in `harness/` or in `.claude/` → do not make it.
+  Files listed in `## Files Read` are read-only: a change needed there is outside Relevant Files.
   Stop and record it as `Blocked:`.
 
 ## 7. Implementation Notes and status

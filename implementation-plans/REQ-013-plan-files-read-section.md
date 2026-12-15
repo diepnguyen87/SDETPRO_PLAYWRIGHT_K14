@@ -1,6 +1,6 @@
 # Implementation Plan: Separate Files Read from Relevant Files in a Plan
 
-Status: Approved
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-013-plan-files-read-section.md
 
 ## Objective
@@ -201,6 +201,55 @@ Review: `implementation-review/REQ-013-plan-files-read-section.plan.json`, verdi
 
 - F1 Accepted: AC1 says folder entries end in `/`, and folder detection depends on that suffix (`scope-check.ts:32` `entry.endsWith("/")`, the planned E2 overlap check and `readOnlyFile()`). A folder without `/` would get past E2 unchecked. Changes by Layer › Config adds a `checkPlan()` rule: an existing directory entry without a trailing `/` gives `Files Read folder entries must end with "/": <path>`. Scenarios add "read: folder without trailing slash" (`<tmp>/folder` → issue). The passing case F1 asked for (folder with `/`) is already "read: backticks and folder entry" (`<tmp>/folder/`). The AC1 traceability row and the Objective are updated.
 - H1 Done: E2 is one direction only, per the Q1 answer. The E2 traceability row now expects no issue for "read: folder containing a Relevant file", and the scenario row says the same. Changes by Layer › Config drops the reverse-direction overlap clause (`p` ends with `/` and `r.startsWith(p)`). The Risks item is rewritten: a Files Read folder may contain a Relevant file, which stays in scope via Relevant Files. The code-mode prompt line now flags a change under a Files Read folder only when Relevant Files does not cover it, so the prompt agrees with the allowed overlap.
+
+## Implementation Notes
+
+Implemented in an interactive session: the headless `/implement-plan` run (2026-12-15) was blocked because its `allowed-tools` exclude `harness/`, `ai/review/` and `.claude/`.
+
+Changed: `harness/checks/plan-check.ts` (`parseFilesRead()`, Files Read rules E1 / E2 one direction / E3 / folder without `/`), `harness/checks/scope-check.ts` (comment only), `harness/checks/plan-check.check.ts` (`plan()` `filesRead` parameter, `runRead()`, `other.ts` / `folder/inner.ts` setup, 11 `read:` cases, `scope: Files Read only`, "existing plans" filter, 5 `review:` cases), `ai/review/review.ts` (exported `extractFilesRead()` / `readOnlyFile()`, Files Read context in plan and code mode, `RULE_FILES` selection over both sections, prompt lines), `implementation-plans/_TEMPLATE.md`, `.claude/skills/write-plan/SKILL.md`, `.claude/skills/revise-plan/SKILL.md`, `.claude/skills/implement-plan/SKILL.md`, `CLAUDE.md` (Plan contract, `harness:test` line), `knowledge-base/technical-debt.md` (TD-003 moved to *Resolved*).
+
+Deviations:
+- D1: In code mode the Files Read context is pushed after `TEST RESULTS`, not right after the Relevant Files loop, so `MAX_TOTAL_CONTEXT_CHARS` truncation drops read-only files before the test results (the plan's stated intent for the order).
+- D2: `extractFilesRead()` matches the heading with its own regex anchored at the start of a line instead of `extractSection()`. With `extractSection()` the step 7 dry run of this plan picked up the indented `## Files Read` example in Changes by Layer (sent `<read/only/...>` placeholders and `.claude/skills/write-plan/SKILL.md`, none of the real entries). Added case "review: indented Files Read heading ignored". `extractSection()` is unchanged.
+- D3: Step 1 baseline was recorded with `yarn harness:check-plan` / `yarn ai:review` without `-s` (Yarn 4 rejects it).
+
+Gates:
+- `yarn tsc --noEmit` — 0 errors.
+- `yarn harness:test` — arch fixtures, summary reporter, failure report, `plan-check.check` (43 cases) and `accept.check` all pass; exit 0.
+- Step 4: `check-plan --json` before / after for every `implementation-plans/*.md` — no difference (REQ-006 keeps its existing `models/ai/FailureContext.ts` issue).
+- `yarn harness:check-plan` and `yarn harness:check-scope` on this plan — PASSED (11 changed files).
+- `yarn harness:check-arch` — PASSED; `yarn playwright test --list --config=playwright.config.web.js` — 70 tests in 14 files.
+- Step 7: `yarn ai:review implementation-plans/REQ-012-accept-staged-deletions.md --dry-run` — same `[label] path` list as the baseline; dry run of this plan lists `harness/checks/markdown.ts`, `harness/agent/implement.ts`, `harness/agent/accept.ts`, `package.json`, `implementation-plans/REQ-011-plan-check-deleted-marker.md` as `[READ-ONLY SOURCE]` (requirement sent once as `REQUIREMENT`). No OpenAI call.
+
+Tests:
+- Step 8: `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts tests/web/Day25/TestStandardComponent.spec.ts` — 4 passed, `harness-results/tests/2026-12-15T01-32-00-769Z.json`.
+
+## Code Review Resolution
+
+OpenAI code review: `implementation-review/REQ-013-plan-files-read-section.code.json`, verdict `APPROVE` (REQUIRED_FIX 0, RECOMMENDED 0, VERIFICATION 0). No finding to answer.
+
+## Commit Message
+
+```text
+Implement REQ-013: separate Files Read from Relevant Files in plans
+
+- New optional "## Files Read" section after "## Relevant Files" for
+  files a plan only reads; Relevant Files now lists only files the
+  plan changes, so check-scope no longer accepts edits to read-only
+  files.
+- plan-check validates Files Read: entries exist, folders end in /,
+  no (new)/(deleted) markers, not covered by Relevant Files (one
+  direction: a read folder may contain a changed file).
+- ai:review sends Files Read as READ-ONLY SOURCE in plan and code
+  mode; its heading must start a line, so an indented example in a
+  plan is not parsed. Prompts treat a change to a Files Read file as
+  a finding.
+- plan-check.check covers the new rules; template, write-plan,
+  revise-plan, implement-plan skills and CLAUDE.md describe the
+  section; TD-003 resolved.
+
+OpenAI code review: APPROVE. harness:test and 4 Day25 passed.
+```
 
 ## Relevant Files
 

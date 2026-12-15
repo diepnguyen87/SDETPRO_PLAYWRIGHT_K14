@@ -139,6 +139,22 @@ export function extractRelevantFiles(planContent: string): RelevantFile[] {
     return uniqueEntries;
 }
 
+// "## Files Read": plain "- path" / "- `path`" entries the plan only reads; marked lines are skipped (plan-check reports them)
+export function extractFilesRead(planContent: string): string[] {
+    // Heading at the start of a line, so an indented example of the section (e.g. in Changes by Layer) is not picked up
+    const section = planContent.match(/^##\s+Files Read[ \t]*\n([\s\S]*?)(?=\n##\s+|(?![\s\S]))/m)?.[1] ?? "";
+    const paths = [...section.matchAll(/^\s*[-*]\s+`?([^`\s]+)`?\s*$/gm)].map((match) => match[1].trim());
+    const uniquePaths = [...new Set(paths)];
+
+    for (const filePath of uniquePaths) {
+        if (!isSafeProjectRelativePath(filePath)) {
+            throw new Error(`Unsafe project-relative path detected: ${filePath}`);
+        }
+    }
+
+    return uniquePaths;
+}
+
 function extractRequirementPath(planContent: string): string | null {
     const requirement = planContent.match(/^Requirement:\s*(\S+)\s*$/m)?.[1];
 
@@ -157,13 +173,15 @@ async function collectContextFiles(): Promise<ContextFile[]> {
     const planContent = (await readTextFile(PLAN_FILE, true))!;
     const claudeContent = (await readTextFile(CONTEXT_FILE, true))!;
     const relevantFiles = extractRelevantFiles(planContent);
+    const filesRead = extractFilesRead(planContent);
     const requirementPath = extractRequirementPath(planContent);
     const planRelativePath = path.relative(PROJECT_ROOT, PLAN_FILE);
 
     const files: ContextFile[] = [{ label: "PROJECT RULES", path: "CLAUDE.md", content: claudeContent }];
+    const scopedPaths = [...relevantFiles.map((entry) => entry.path), ...filesRead];
 
     for (const rule of RULE_FILES) {
-        if (!relevantFiles.some((entry) => rule.scope.test(entry.path))) continue;
+        if (!scopedPaths.some((file) => rule.scope.test(file))) continue;
         const content = await readTextFile(path.join(PROJECT_ROOT, rule.file), true);
         files.push({ label: "PROJECT RULES", path: rule.file, content: content! });
     }
@@ -180,6 +198,14 @@ async function collectContextFiles(): Promise<ContextFile[]> {
 
         const content = entry.marker === "new" ? null : await readTextFile(path.resolve(PROJECT_ROOT, entry.path));
         files.push(planRelevantFile(entry, content));
+    }
+
+    // After Relevant Files, so truncation drops read-only context first
+    for (const filePath of filesRead) {
+        if (filePath === requirementPath || filePath === "CLAUDE.md") continue;
+
+        const content = filePath.endsWith("/") ? null : await readTextFile(path.resolve(PROJECT_ROOT, filePath));
+        files.push(readOnlyFile(filePath, content, [])!);
     }
 
     return files;
@@ -204,6 +230,13 @@ export function codeRelevantFile(entry: RelevantFile, content: string | null, ch
     }
     const missing = entry.marker === "new" ? "[NOT CREATED — marked (new) in the plan but missing]" : "[FILE COULD NOT BE READ OR DOES NOT EXIST]";
     return { label: "UNCHANGED SOURCE", path: entry.path, content: content ?? missing };
+}
+
+// A "## Files Read" entry sent as context; null when the change touched it (the diff carries it and the prompt makes it a finding)
+export function readOnlyFile(filePath: string, content: string | null, changed: string[]): ContextFile | null {
+    if (changed.includes(filePath)) return null;
+    const missing = filePath.endsWith("/") ? "[FOLDER — contents not sent]" : "[FILE COULD NOT BE READ OR DOES NOT EXIST]";
+    return { label: "READ-ONLY SOURCE", path: filePath, content: content ?? missing };
 }
 
 function git(args: string[]): string {
@@ -270,6 +303,7 @@ async function collectCodeContext(base: DiffBase): Promise<ContextFile[]> {
 
     const claudeContent = (await readTextFile(CONTEXT_FILE, true))!;
     const relevantFiles = extractRelevantFiles(planContent);
+    const filesRead = extractFilesRead(planContent);
     const requirementPath = extractRequirementPath(planContent);
 
     // The plan is sent whole; review outputs are never part of the change
@@ -298,7 +332,7 @@ async function collectCodeContext(base: DiffBase): Promise<ContextFile[]> {
     }
 
     const files: ContextFile[] = [{ label: "PROJECT RULES", path: "CLAUDE.md", content: claudeContent }];
-    const scopedPaths = [...changed, ...relevantFiles.map((entry) => entry.path)];
+    const scopedPaths = [...changed, ...relevantFiles.map((entry) => entry.path), ...filesRead];
 
     for (const rule of RULE_FILES) {
         if (!scopedPaths.some((file) => rule.scope.test(file))) continue;
@@ -336,6 +370,14 @@ async function collectCodeContext(base: DiffBase): Promise<ContextFile[]> {
 
     files.push({ label: "TEST RESULTS", path: resultsPath, content: testResults });
 
+    // Last, so truncation drops read-only context before the test results
+    for (const filePath of filesRead) {
+        if (filePath === requirementPath || filePath === "CLAUDE.md" || filePath === planRelativePath) continue;
+
+        const file = readOnlyFile(filePath, filePath.endsWith("/") ? null : await readAtTarget(base, filePath), changed);
+        if (file) files.push(file);
+    }
+
     return files;
 }
 
@@ -369,9 +411,11 @@ This is a ONE-PASS review, not a conversation. Report every concrete issue now.
 * PROJECT RULES — binding architecture and coding rules.
 * REQUIREMENT — acceptance criteria (AC<n>) and error cases (E<n>). May be absent for older plans.
 * IMPLEMENTATION PLAN UNDER REVIEW — follows the project plan template.
-* SOURCE — current content of files listed under the plan's Relevant Files. By the plan contract,
-  Relevant Files lists every file read for the design OR changed, so a listed file without planned
-  edits is intentional context, not an error.
+* SOURCE — current content of files listed under the plan's Relevant Files: the files the plan changes.
+  Plans without a "## Files Read" section may still list files only read for the design under Relevant
+  Files; there a listed file without planned edits is intentional context, not an error.
+* READ-ONLY SOURCE — files listed under the plan's "## Files Read": read for the design, not changed.
+  A folder entry is sent without its contents.
 * NEW FILE — files the plan will create; they do not exist yet. Do not report them as missing.
 * FILE TO BE DELETED — files the plan removes; check that nothing listed still depends on them.
 
@@ -414,8 +458,9 @@ This is a ONE-PASS review, not a conversation. Report every concrete issue now.
    or env, no secrets.
 8. Test independence and regression — each test starts from a known state; changes to shared code do
    not break existing specs listed in Relevant Files.
-9. Plan completeness — files that must change but are missing from Relevant Files, and Verification
-   commands that would actually prove the change. Do not report listed files that are only read.
+9. Plan completeness — files that must change but are missing from Relevant Files (including a file the
+   plan changes but lists only under "## Files Read"), and Verification commands that would actually
+   prove the change. Do not report listed files that are only read.
 
 ## Decision Rules
 
@@ -457,6 +502,8 @@ This is a ONE-PASS review of the change, not a conversation. Report every concre
   [MARKED (deleted) IN THE PLAN BUT STILL EXISTS] is a file the plan says to delete but the change kept:
   a departure from the plan.
 * TEST RESULTS — machine-readable result of the implementer's final test run (self-healing disabled).
+* READ-ONLY SOURCE — files listed under the plan's "## Files Read" that the change did not touch; context
+  only. A folder entry is sent without its contents.
 
 ## Review Principles
 
@@ -482,7 +529,8 @@ This is a ONE-PASS review of the change, not a conversation. Report every concre
 1. Requirement coverage — every AC<n> and E<n> traced in the plan is proved by a real assertion in the
    code (not only by an action), and the asserted values are the expected ones.
 2. Plan conformance — the code implements the plan's Changes by Layer; every changed file is in the plan's
-   Relevant Files; deviations are recorded.
+   Relevant Files; deviations are recorded. A change to a file listed under "## Files Read", or under a
+   Files Read folder without being covered by Relevant Files, is a REQUIRED_FIX finding.
 3. Architecture and layers — Spec → TestFlow → Page Object → Component responsibilities as defined in the
    rules; no raw Playwright API where the rules forbid it; global component accessors not duplicated.
 4. Self-healing compatibility — CSS/XPath interactions, reads and waits go through withHealing(); no getter

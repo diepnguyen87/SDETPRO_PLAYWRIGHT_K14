@@ -75,6 +75,14 @@ function parseRelevantFiles(body: string): RelevantFile[] {
         .map(match => ({ path: match[1], marker: (match[2] ?? null) as RelevantFile["marker"] }));
 }
 
+// Files Read takes plain paths only; marked lines are collected so they can be reported
+function parseFilesRead(body: string): { paths: string[]; marked: string[] } {
+    const lines = body.split("\n");
+    const paths = lines.map(line => /^\s*-\s+`?([^`\s]+)`?\s*$/.exec(line)?.[1]).filter((entry): entry is string => entry !== undefined);
+    const marked = lines.map(line => /^\s*-\s+`?([^`\s]+)`?\s*\((?:new|deleted)\)\s*$/.exec(line)?.[1]).filter((entry): entry is string => entry !== undefined);
+    return { paths, marked };
+}
+
 function traceabilityIds(body: string): Map<string, string> {
     const rows = new Map<string, string>();
     for (const line of body.split("\n")) {
@@ -185,6 +193,22 @@ export function checkPlan(filePath: string): Issue[] | null {
     }
     if (newPaths.some(p => /^test-data\/sit\/.*\.json$/.test(p)) && !listed("test-data/TestDataProvider.ts")) {
         add(`New test data requires test-data/TestDataProvider.ts in Relevant Files`);
+    }
+
+    // Optional section of files the plan only reads: never in scope, so never also in Relevant Files
+    if (doc.sections.has("Files Read")) {
+        const filesRead = parseFilesRead(doc.sections.get("Files Read") ?? "");
+        for (const entry of filesRead.marked) add(`Files Read entries cannot be marked "(new)" or "(deleted)": ${entry}`);
+        if (filesRead.paths.length === 0 && filesRead.marked.length === 0) add(`Files Read must list paths as "- path" (no markers)`);
+        for (const entry of filesRead.paths) {
+            const resolved = path.resolve(PROJECT_ROOT, entry);
+            if (!fs.existsSync(resolved)) add(`Files Read entry does not exist: ${entry}`);
+            else if (fs.statSync(resolved).isDirectory() && !entry.endsWith("/")) add(`Files Read folder entries must end with "/": ${entry}`);
+            // One direction only: a Files Read folder may contain a file listed in Relevant Files
+            if (relevantFiles.some(relevant => entry === relevant.path || (relevant.path.endsWith("/") && entry.startsWith(relevant.path)))) {
+                add(`Files Read entry is also covered by Relevant Files: ${entry}`);
+            }
+        }
     }
 
     const statusIndex = STATUSES.indexOf(status as typeof STATUSES[number]);

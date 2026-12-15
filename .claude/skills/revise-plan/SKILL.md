@@ -25,7 +25,7 @@ The plan, its requirement (`Requirement:` line), `CLAUDE.md` (plus `.claude/rule
 ## 3. OpenAI findings (`Plan Reviewed`)
 Read `implementation-review/<plan-name>.plan.json` (`findings[]` with `id`, `type`, `severity`, `file`, `problem`, `action`, `requirementIds`).
 For each finding, verify it against the source code and the rules before deciding — do not accept blindly, do not reject without evidence:
-- **Accepted** — the finding is correct: change the plan body where it applies (Traceability, Scenarios, Changes by Layer, Risks, Verification, Relevant Files). You may implement the intent differently from the suggested action if that fits the rules better; say so.
+- **Accepted** — the finding is correct: change the plan body where it applies (Traceability, Scenarios, Changes by Layer, Risks, Verification, Relevant Files, Files Read). You may implement the intent differently from the suggested action if that fits the rules better; say so.
 - **Rejected** — the finding is wrong, contradicts a rule, the code or a human answer: give the evidence (file, rule, line).
 
 Write one line per finding under `## Review Resolution`, keeping any lines already there:
@@ -39,7 +39,7 @@ For each note change the plan body, then add under `## Review Resolution`:
 Do not revisit `F<n>` lines already resolved, and do not run the OpenAI review again.
 
 ## 5. Keep the plan consistent
-After the changes, re-read the whole plan: Traceability rows, scenario count, Verification commands, Risks and Relevant Files (`(new)` markers) must agree with each other. Remove anything made obsolete.
+After the changes, re-read the whole plan: Traceability rows, scenario count, Verification commands, Risks and Relevant Files (`(new)` markers) must agree with each other; Relevant Files lists only changed files, read-only files are in Files Read. Remove anything made obsolete.
 
 ## 6. Validate and hand over
 Set `Status: Awaiting Human Review`, run `yarn harness:check-plan <plan>` and fix the plan until it passes.

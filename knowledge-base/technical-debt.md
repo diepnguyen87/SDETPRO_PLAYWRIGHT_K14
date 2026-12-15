@@ -6,13 +6,6 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 
 ## Open
 
-### TD-003: Plans list reference-only files in Relevant Files
-- **Area:** `/write-plan` skill, `harness:check-scope`
-- **Priority:** Low
-- **Problem:** `/write-plan` puts files the plan only reads (other plans, specs, components used for breakage, `playwright.config.web.js`, `.claude/skills/debug-failure/SKILL.md`) into `## Relevant Files`. `check-scope` then accepts edits to all of them, so a forgotten local breakage (e.g. a broken locator left in a component) would not be caught by the gate.
-- **Evidence:** REQ-008 and REQ-009 plans (`BillingAddressComponent.ts`, `PaymentMethodComponent.ts`, REQ-005/006/007 plans in Relevant Files).
-- **Proposed fix:** split into "files changed" (scope) and "files read" (context only), or a `(read)` marker that `check-scope` ignores.
-
 ### TD-004: Mid-chain timeout can leave kept healing patches in the source
 - **Area:** self-healing (`ai/self-healing/HealingEngine.ts`)
 - **Priority:** Medium
@@ -49,6 +42,15 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Proposed fix:** allow a plan to declare `Tests: none — <reason>` (e.g. harness-only change) and let code review / accept fall back to the gate results (or to `yarn harness:test`) in that case; or have `/write-plan` always include a regression `harness:run-tests` step so the requirement is explicit.
 
 ## Resolved
+
+### TD-003: Plans list reference-only files in Relevant Files
+- **Area:** `/write-plan` skill, `harness:check-scope`
+- **Priority:** Low
+- **Resolved by:** REQ-013 (optional `## Files Read` section after `## Relevant Files` for files the plan only reads; `check-plan` validates it, `check-scope` never puts its entries in scope, `ai/review/review.ts` sends them as `READ-ONLY SOURCE`).
+- **Requirement:** `knowledge-base/requirements/REQ-013-plan-files-read-section.md`
+- **Problem:** `/write-plan` puts files the plan only reads (other plans, specs, components used for breakage, `playwright.config.web.js`, `.claude/skills/debug-failure/SKILL.md`) into `## Relevant Files`. `check-scope` then accepts edits to all of them, so a forgotten local breakage (e.g. a broken locator left in a component) would not be caught by the gate.
+- **Evidence:** REQ-008 and REQ-009 plans (`BillingAddressComponent.ts`, `PaymentMethodComponent.ts`, REQ-005/006/007 plans in Relevant Files).
+- **Proposed fix:** split into "files changed" (scope) and "files read" (context only), or a `(read)` marker that `check-scope` ignores.
 
 ### TD-001: `harness:check-plan` has no marker for a deleted file
 - **Area:** harness (`harness/checks/plan-check.ts`)
