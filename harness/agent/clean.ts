@@ -1,5 +1,7 @@
 // Removes the generated run outputs so the next run starts from clean inputs.
-//   yarn harness:clean [--dry-run]
+//   yarn harness:clean [--dry-run] [--mcp]
+// --mcp also removes .playwright-mcp/ (Playwright MCP snapshots / console logs); off by default because agent:execute
+// runs harness:clean and a live MCP session may still use those files.
 // Never touches harness-results/ (run evidence), .auth/, implementation-review/, *.bak / *.healing.lock next to the
 // sources, or anything tracked by git.
 import { execFileSync } from "node:child_process";
@@ -8,6 +10,7 @@ import path from "node:path";
 import { PROJECT_ROOT, isMainModule } from "../checks/markdown.js";
 
 export const TARGETS = ["artifacts", "logs", "test-results", "playwright-report", "allure-results", "allure-report"];
+export const MCP_TARGET = ".playwright-mcp";
 
 export type CleanOutcome = { target: string; action: "removed" | "would remove" | "absent" | "skipped"; files: number; bytes: number; reason?: string };
 
@@ -64,14 +67,15 @@ function formatBytes(bytes: number): string {
 
 function main(): void {
     const args = process.argv.slice(2);
-    const unknown = args.filter(arg => arg !== "--dry-run");
+    const unknown = args.filter(arg => arg !== "--dry-run" && arg !== "--mcp");
     if (unknown.length > 0) {
-        console.error(`Unsupported argument ${unknown[0]}. Usage: yarn harness:clean [--dry-run]`);
+        console.error(`Unsupported argument ${unknown[0]}. Usage: yarn harness:clean [--dry-run] [--mcp]`);
         process.exit(2);
     }
     const dryRun = args.includes("--dry-run");
+    const targets = args.includes("--mcp") ? [...TARGETS, MCP_TARGET] : TARGETS;
 
-    const outcomes = TARGETS.map(target => cleanTarget(PROJECT_ROOT, target, dryRun));
+    const outcomes = targets.map(target => cleanTarget(PROJECT_ROOT, target, dryRun));
     for (const outcome of outcomes) {
         const detail = outcome.action === "skipped" ? ` (${outcome.reason})` : outcome.action === "absent" ? "" : ` — ${outcome.files} files, ${formatBytes(outcome.bytes)}`;
         if (outcome.action === "skipped") console.warn(`  ! ${outcome.target}/ skipped${detail}`);
