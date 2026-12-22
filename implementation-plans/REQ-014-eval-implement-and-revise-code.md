@@ -1,6 +1,6 @@
 # Implementation Plan: Agent Evals for /implement-plan and /revise-code
 
-Status: Awaiting Human Review
+Status: Approved
 Requirement: knowledge-base/requirements/REQ-014-eval-implement-and-revise-code.md
 
 ## Objective
@@ -142,6 +142,7 @@ None.
 - Q3: Scenario costs `estimatedCostUsd` 3.0 / 2.5 and `maxTurns` 150 / 100 (same as `agent:implement`)? Plan: yes, corrected after the AC9 run.
   → A: As planned (2026-12-16).
 - Q4: REQ-901 = footer "Powered by nopCommerce" text (stable, unlike the copyright year)? Plan: yes.
+  → A: As planned (2026-12-18). Login conventions are covered separately by REQ-015.
 
 ## Human Review Notes
 
