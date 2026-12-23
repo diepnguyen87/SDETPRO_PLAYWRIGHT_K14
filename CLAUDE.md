@@ -116,7 +116,7 @@ Design: `implementation-plans/agent-harness.md`.
 |---|---|---|
 | `yarn agent:plan <req>` | check-req → `/write-plan` → check-plan → OpenAI review → `/revise-plan` → check-plan. Claude may only change `implementation-plans/` / `implementation-review/` | `Awaiting Human Review` |
 | `yarn agent:plan --revise <plan>` | human notes `- H<n>:` + `Status: Changes Requested`; each `H<n>` answered `Done`/`Declined` | `Awaiting Human Review` |
-| `yarn agent:implement <plan>` | needs `Approved` committed + clean tree. `/implement-plan` → gates → OpenAI code review → `/revise-code` → gates. `check-scope` after each stage; max `harness:run-tests` calls: 4 implement / 3 revise | `Awaiting Human Code Review` |
+| `yarn agent:implement <plan>` | needs `Approved` committed + clean tree. `/implement-plan` (code + `harness:run-tests`) → gates → OpenAI code review → `/revise-code` (fix + rerun `harness:run-tests`) → gates. Both run the specs in the plan's `## Verification` plus existing specs that use the changed code. `check-scope` after each stage; max `harness:run-tests` calls: 4 implement / 3 revise | `Awaiting Human Code Review` |
 | `yarn agent:implement --revise <plan>` | human notes `- HC<n>:` + `Status: Code Changes Requested`; each answered `Done`/`Declined` | `Awaiting Human Code Review` |
 | `yarn agent:accept <plan>` | needs `Accepted`. Gates → re-run cited specs → commit on `main` (no push) with the plan's `## Commit Message` (subject ≤ 72 chars, no trailer) + `Co-Authored-By` | committed |
 | `yarn agent:execute <plan> \| --suite smoke\|regression \| --spec <files>` | needs no modified tracked file. Clean → run with healing **on** → healing patches left uncommitted for the human; up to 3 failed tests get `/debug-failure --report`. Never fixes code | exit 0 only if all pass without healing |
@@ -133,7 +133,7 @@ Gates = `tsc`, `check-arch`, `check-scope`, `--list`, last cited test passed. Lo
 - `yarn harness:test` — regression tests for the harness itself, run manually after changing `harness/` (no AI, not in CI or runners): arch rules (`harness/checks/fixtures/**/*.fixture`, first line `// expect: R1, R5` / `R1=3` / `none`), summary reporter, failure-report check, plan/scope `(new)`/`(deleted)` markers and `## Files Read`, `agent:accept` staging (`*.check.ts`). Add a fixture when a rule changes.
 - `yarn harness:eval [--list] | <id...> | --all` — agent evals (`harness/evals/scenarios.ts`), costs Claude credits: run only on demand after changing a skill, `CLAUDE.md` or the harness; never in CI. Needs a clean tree; results in `harness-results/evals/`. `implement-plan` / `revise-code` need no untracked file and a reachable SIT; they make a temporary commit that the restore removes.
 
-Hooks: PostToolUse runs `tsc` + `arch-check` on each edited `.ts`. PreToolUse (`.claude/hooks/guard.mjs`) blocks `.env*` / `.auth/` access and asks before editing self-healing files.
+Hooks: PostToolUse runs `tsc` + `arch-check` on each edited `.ts`. PreToolUse (`.claude/hooks/guard.mjs`) blocks `.env*` / `.auth/` access and asks before editing self-healing files, `harness/`, `.claude/hooks/` and `.claude/settings*.json`.
 
 ### AI Review (`ai/review/review.ts`)
 

@@ -1,6 +1,7 @@
 // PreToolUse hook: keep secrets and the self-healing pipeline out of reach of an agent.
 // - Read/Edit/Write on .env* or .auth/ → deny; Bash referencing them → deny
 // - Edit/Write on self-healing pipeline files → ask (denied when running headless)
+// - Edit/Write on harness/, .claude/hooks/ or .claude/settings*.json → ask (denied when running headless)
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
@@ -13,6 +14,7 @@ const SECRET_PATH = /(^|\/)(\.env(\.[\w-]+)?|\.auth)(\/|$)/;
 // A shell word naming a .env file or the .auth folder (process.env / dotenv do not match)
 const SECRET_IN_COMMAND = /(^|[\s'"=<>|;&(/])(\.env(\.[\w-]+)?|\.auth)(?=$|[\s'"/;&|)<>])/;
 const PIPELINE_PATH = /^(ai\/self-healing\/|models\/ai\/|tests\/fixtures\/|models\/components\/Component\.ts$|models\/pages\/BasePage\.ts$|models\/pages\/FailedLocatorManager\.ts$|config\/framework\.config\.ts$)/;
+const HARNESS_PATH = /^(harness\/|\.claude\/hooks\/|\.claude\/settings(\.local)?\.json$)/;
 
 function decide(decision, reason) {
     process.stdout.write(JSON.stringify({
@@ -34,6 +36,10 @@ if (tool === "Bash" && SECRET_IN_COMMAND.test(toolInput.command ?? "")) {
 
 if (["Edit", "Write", "MultiEdit"].includes(tool) && relativePath && PIPELINE_PATH.test(relativePath)) {
     decide("ask", `${relativePath} is part of the AI self-healing pipeline (.claude/rules/self-healing.md); changes need explicit human approval.`);
+}
+
+if (["Edit", "Write", "MultiEdit"].includes(tool) && relativePath && HARNESS_PATH.test(relativePath)) {
+    decide("ask", `${relativePath} is part of the agent harness (gates, baseline, hooks); changes need explicit human approval.`);
 }
 
 process.exit(0);
