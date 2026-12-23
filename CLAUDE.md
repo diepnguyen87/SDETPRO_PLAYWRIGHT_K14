@@ -131,7 +131,7 @@ Gates = `tsc`, `check-arch`, `check-scope`, `--list`, last cited test passed. Lo
 - `yarn harness:clean [--dry-run] [--mcp]` — removes `artifacts/`, `logs/`, `test-results/`, `playwright-report/`, `allure-*` (`--mcp` also `.playwright-mcp/`); never `harness-results/`, `.auth/`, `implementation-review/`, `*.bak`, `*.healing.lock`.
 - `yarn harness:check-failure-report <file>` — validates a `/debug-failure` JSON report (location, fields, enums, cited files exist, no secrets).
 - `yarn harness:test` — regression tests for the harness itself, run manually after changing `harness/` (no AI, not in CI or runners): arch rules (`harness/checks/fixtures/**/*.fixture`, first line `// expect: R1, R5` / `R1=3` / `none`), summary reporter, failure-report check, plan/scope `(new)`/`(deleted)` markers and `## Files Read`, `agent:accept` staging (`*.check.ts`). Add a fixture when a rule changes.
-- `yarn harness:eval [--list] | <id...> | --all` — agent evals (`harness/evals/scenarios.ts`), costs Claude credits: run only on demand after changing a skill, `CLAUDE.md` or the harness; never in CI. Needs a clean tree; results in `harness-results/evals/`.
+- `yarn harness:eval [--list] | <id...> | --all` — agent evals (`harness/evals/scenarios.ts`), costs Claude credits: run only on demand after changing a skill, `CLAUDE.md` or the harness; never in CI. Needs a clean tree; results in `harness-results/evals/`. `implement-plan` / `revise-code` need no untracked file and a reachable SIT; they make a temporary commit that the restore removes.
 
 Hooks: PostToolUse runs `tsc` + `arch-check` on each edited `.ts`. PreToolUse (`.claude/hooks/guard.mjs`) blocks `.env*` / `.auth/` access and asks before editing self-healing files.
 

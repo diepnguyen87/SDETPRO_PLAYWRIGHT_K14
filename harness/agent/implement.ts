@@ -10,6 +10,7 @@ import {
     ScopeCheck,
     StageFailure,
     assertTestsPassed,
+    blockedReason,
     lastCitedTestResult,
     readStatus,
     resultFilesSince,
@@ -55,11 +56,6 @@ async function citedTestsPassed(runner: Runner, plan: string): Promise<void> {
         const { file, summary } = lastCitedTestResult(plan);
         return { detail: assertTestsPassed(file, summary) };
     });
-}
-
-function blockedReason(plan: string): string {
-    const content = fs.readFileSync(path.join(PROJECT_ROOT, plan), "utf8");
-    return /^\s*Blocked:\s*([\s\S]*?)(?=\n\s*\n|\n##\s|$)/m.exec(content)?.[1].trim() ?? "no Blocked: entry in Implementation Notes";
 }
 
 async function revise(runner: Runner, plan: string): Promise<void> {

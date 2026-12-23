@@ -1,0 +1,9 @@
+import { expect, test } from "../../fixtures/base.js";
+import FooterTestFlow from "../../../test-flows/global/FooterTestFlow.js";
+import { TAG } from "../../../constant/Tag.js";
+
+test(`${TAG.smoke} | Footer shows the Powered by text`, async ({ page }, testInfo) => {
+    await page.goto("/")
+    const footerTestFlow = new FooterTestFlow(page, testInfo)
+    await expect.poll(() => footerTestFlow.getPoweredByText()).toBe("Powered by nopCommerce")
+});

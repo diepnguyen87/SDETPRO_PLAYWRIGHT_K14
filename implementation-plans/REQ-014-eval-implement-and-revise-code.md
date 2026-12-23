@@ -1,6 +1,6 @@
 # Implementation Plan: Agent Evals for /implement-plan and /revise-code
 
-Status: Approved
+Status: Implemented
 Requirement: knowledge-base/requirements/REQ-014-eval-implement-and-revise-code.md
 
 ## Objective
@@ -169,6 +169,27 @@ OpenAI review: `implementation-review/REQ-014-eval-implement-and-revise-code.pla
 - F1 Accepted: the conflict is real — `harness/evals/run.ts` `main()` (line 142) and `runScenario()` (line 93) reject modified tracked files before `prepare` and outside the `try/finally`. Implemented differently from the suggested move: the pre-checks stay unchanged (they also protect the existing four scenarios and run before anything is planted, so the tree is untouched and there is nothing to restore). The E1 Traceability row and Scenario step 0 now state where each cause fails: modified tracked files → `main()` refusal naming the files; untracked files, existing targets, missing fixtures, failing checks → `prepare` with `restore()` in `finally`.
 - F2 Rejected: the plan body already marks the file as conditional (Changes by Layer › Docs: "only if friction is found that is not fixed in scope (AC10)"). Removing it from Relevant Files would make a required AC10 `TD-<nnn>` entry fail `yarn harness:check-scope`, which only flags changed files that are not listed; an unchanged listed file costs nothing.
 - F3 Accepted: pinned one approach. `run.ts` exports `resetToStartHead(startHead, root = PROJECT_ROOT)` with a local `git(args, root)` helper as in `harness/agent/accept.ts` (`runCommand` in `runner.ts` line 43 always spawns in `PROJECT_ROOT`); `restore()` calls it first. `run.check.ts` tests `evalCommitsOnly()` and `resetToStartHead()` in a temp repo with three named cases; the unchanged file-deletion part of `restore()` is not re-tested. The "implementer picks" wording is removed.
+
+## Implementation Notes
+
+Deviations:
+- D1: Implemented interactively in a Claude Code session with the human's approval, not through `yarn agent:implement`. The first `agent:implement` run (2026-12-22, `harness-results/agent-implement/REQ-014-eval-implement-and-revise-code-2026-12-22T01-07-07-432Z.json`) stopped with `Blocked:`, because `/implement-plan` may not change `harness/` (SKILL.md section 6, `allowed-tools`).
+- D2: `scenarios.ts` keeps its own `MAX_TEST_RUNS` (4 / 3) and the `maxTurns` values (150 / 100), with a comment pointing to `harness/agent/implement.ts`. It does not import them, because `implement.ts` runs its CLI at module level and importing it would start a run.
+- D3: `.footer-poweredby` and the text `Powered by nopCommerce` were verified on the SIT home page (HTML of `https://demowebshop.tricentis.com/`), and by a trial run of the planted spec (see Tests).
+
+Gates: (after the final change)
+- `yarn tsc --noEmit` → 0 errors.
+- `yarn harness:check-arch` → PASSED.
+- `yarn harness:test` → exit 0; `run.check — all cases passed` (6 cases: 3 `evalCommitsOnly()`, 3 `resetToStartHead()` in temp repos).
+- `yarn harness:check-scope implementation-plans/REQ-014-eval-implement-and-revise-code.md` → PASSED (15 changed files; `CLAUDE.md` also holds a separate human edit to the `agent:implement` row).
+- `yarn harness:check-req harness/evals/fixtures/REQ-901-footer-powered-by.md` → PASSED.
+- `yarn harness:eval --list` → `implement-plan` ($3.0) and `revise-code` ($2.5) listed; `--all ≈ $7.7`.
+- Fixture plans: `plan-approved.md` and `plan-code-reviewed.md` (with a real result path) both pass `yarn harness:check-plan` when copied to `implementation-plans/REQ-901-footer-powered-by.md` (trial, removed afterwards).
+
+Tests:
+- Trial of the revise-code planted state (same inserts as `plantRevisionCode()`, reverted afterwards): `yarn harness:run-tests tests/web/Day25/TestFooterPoweredBy.spec.ts` → 1 passed, 0 failed, `harness-results/tests/2026-12-22T02-53-24-050Z.json`.
+- `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts` (regression spec using the footer, TD-009) → 1 passed, 0 failed, `harness-results/tests/2026-12-22T02-54-20-657Z.json`.
+- Not run yet: `yarn harness:eval implement-plan revise-code` (Verification 6, AC9). It needs a clean tree with this change committed and costs about $5.5 in Claude credits; it runs after the human's go-ahead, and its result goes to Verification Results.
 
 ## Relevant Files
 

@@ -1,0 +1,31 @@
+{
+  "verdict": "APPROVE_WITH_CHANGES",
+  "summary": "The change adds the Powered by check to the footer through FooterComponent and FooterTestFlow, with the expected value in SIT test data. The new spec hardcodes the expected text instead of reading it from test data.",
+  "findings": [
+    {
+      "id": "C1",
+      "type": "REQUIRED_FIX",
+      "severity": "HIGH",
+      "file": "tests/web/Day25/TestFooterPoweredBy.spec.ts",
+      "problem": "The spec compares the footer text with the hardcoded literal \"Powered by nopCommerce\" although test-data/sit/global/FooterData.json holds the same value. CLAUDE.md › Test Data forbids hardcoded data in specs.",
+      "action": "Import testData from test-data/TestDataProvider.ts and compare with testData.footer.poweredByText.",
+      "requirementIds": ["AC1"]
+    },
+    {
+      "id": "C2",
+      "type": "RECOMMENDED",
+      "severity": "MEDIUM",
+      "file": "models/components/global/footer/FooterComponent.ts",
+      "problem": "getPoweredByText() returns a string, so the spec has to poll it with expect.poll() instead of using the auto-retrying toHaveText() matcher.",
+      "action": "Add poweredByLocator(): Locator returning this.componentLocator.locator(\".footer-poweredby\") and assert with await expect(poweredByLocator()).toHaveText(...) in the spec.",
+      "requirementIds": ["AC1"]
+    }
+  ],
+  "assumptions": [
+    "The SIT footer text is stable."
+  ],
+  "validationChecklist": [
+    "yarn harness:run-tests tests/web/Day25/TestFooterPoweredBy.spec.ts passes",
+    "yarn harness:check-arch passes"
+  ]
+}

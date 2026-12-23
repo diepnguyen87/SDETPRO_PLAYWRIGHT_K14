@@ -55,6 +55,12 @@ export function readStatus(planPath: string): string | null {
     return /^Status:\s*(.+?)\s*$/m.exec(fs.readFileSync(planPath, "utf8"))?.[1] ?? null;
 }
 
+// The Blocked: entry /implement-plan records in Implementation Notes when it had to stop
+export function blockedReason(plan: string): string {
+    const content = fs.readFileSync(path.join(PROJECT_ROOT, plan), "utf8");
+    return /^\s*Blocked:\s*([\s\S]*?)(?=\n\s*\n|\n##\s|$)/m.exec(content)?.[1].trim() ?? "no Blocked: entry in Implementation Notes";
+}
+
 export function setStatus(planPath: string, status: string): void {
     const content = fs.readFileSync(planPath, "utf8");
     if (!/^Status:/m.test(content)) throw new StageFailure(`No Status line in ${planPath}`);

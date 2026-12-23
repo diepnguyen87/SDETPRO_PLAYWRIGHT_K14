@@ -2,10 +2,22 @@
 // result deterministically (files, fields, existing checkers). The runner restores the tree after every scenario.
 import fs from "node:fs";
 import path from "node:path";
-import { PROJECT_ROOT } from "../checks/markdown.js";
+import { PROJECT_ROOT, readMarkdown } from "../checks/markdown.js";
+import { commitMessageBlock } from "../checks/plan-check.js";
+import { changedPaths, outOfScope } from "../checks/scope-check.js";
 import { TAG } from "../../constant/Tag.js";
 import type { RunSummary } from "../reporters/summary-reporter.js";
-import { StageFailure, dirtyFileHashes, runCommand, skillTools } from "../agent/runner.js";
+import {
+    StageFailure,
+    blockedReason,
+    dirtyFileHashes,
+    lastCitedTestResult,
+    readStatus,
+    resultFilesSince,
+    runCommand,
+    skillTools,
+    testResultFiles,
+} from "../agent/runner.js";
 
 export type AssertionResult = true | string;
 
@@ -15,6 +27,8 @@ export type ScenarioContext = {
     run: string;
     // Dirty files (content hashes) right after prepare(), so Claude's own changes can be told apart
     afterPrepare: Map<string, string>;
+    // harness:run-tests result files right after prepare(), so Claude's test runs can be counted
+    testResultsAfterPrepare: Set<string>;
 };
 
 export type Scenario = {
@@ -166,6 +180,149 @@ const REQUIREMENT_FIXTURE = "harness/evals/fixtures/REQ-900-eval-product-search.
 const REQUIREMENT = "knowledge-base/requirements/REQ-900-eval-product-search.md";
 const PLAN = "implementation-plans/REQ-900-eval-product-search.md";
 
+// REQ-901 (implement-plan, revise-code): /implement-plan needs a committed Approved plan and an empty git status, so
+// prepare commits the fixtures with this subject and restore() in run.ts removes every such commit again
+export const EVAL_COMMIT_SUBJECT = "harness:eval temporary fixture commit (removed by restore)";
+
+const REQ_901_FIXTURES = "harness/evals/fixtures/REQ-901";
+const REQ_901_REQUIREMENT_FIXTURE = "harness/evals/fixtures/REQ-901-footer-powered-by.md";
+const REQ_901_REQUIREMENT = "knowledge-base/requirements/REQ-901-footer-powered-by.md";
+const REQ_901_PLAN = "implementation-plans/REQ-901-footer-powered-by.md";
+const REQ_901_CODE_REVIEW = "implementation-review/REQ-901-footer-powered-by.code.json";
+const REQ_901_DATA = "test-data/sit/global/FooterData.json";
+const REQ_901_SPEC = "tests/web/Day25/TestFooterPoweredBy.spec.ts";
+const POWERED_BY_TEXT = "Powered by nopCommerce";
+const FOOTER_COMPONENT = "models/components/global/footer/FooterComponent.ts";
+const FOOTER_FLOW = "test-flows/global/FooterTestFlow.ts";
+const EVAL_TEST_RESULT = "harness-results/tests/EVAL_TEST_RESULT.json";
+// The folders /implement-plan and /revise-code may edit (their allowed-tools); the exact check is the outOfScope assertion
+const CODE_PREFIXES = ["models/", "test-flows/", "tests/web/", "test-data/", "constant/", "config/pages.json", "implementation-plans/"];
+// The caps yarn agent:implement enforces (MAX_TURNS / MAX_TEST_RUNS in harness/agent/implement.ts)
+const MAX_TEST_RUNS = { implementPlan: 4, reviseCode: 3 };
+
+async function gitStatusEntries(): Promise<string[]> {
+    const { stdout } = await runCommand("git", ["status", "--porcelain", "--untracked-files=all"]);
+    return stdout.split("\n").filter(Boolean);
+}
+
+// Stricter than the runner's start check: /implement-plan's gate also refuses untracked files
+async function assertCleanForFixtures(): Promise<void> {
+    const entries = await gitStatusEntries();
+    if (entries.length > 0) throw new StageFailure(`Tree is not clean (commit, stash or remove first): ${entries.join(", ")}`);
+}
+
+function assertAbsent(files: string[]): void {
+    const present = files.filter(file => fs.existsSync(absolute(file)));
+    if (present.length > 0) throw new StageFailure(`Already exists: ${present.join(", ")}`);
+}
+
+function copyFixture(from: string, to: string, replacements: Record<string, string> = {}): void {
+    if (!fs.existsSync(absolute(from))) throw new StageFailure(`Fixture missing: ${from}`);
+    let content = fs.readFileSync(absolute(from), "utf8");
+    for (const [key, value] of Object.entries(replacements)) content = content.split(key).join(value);
+    fs.mkdirSync(path.dirname(absolute(to)), { recursive: true });
+    fs.writeFileSync(absolute(to), content);
+}
+
+async function checkFixture(script: "harness:check-req" | "harness:check-plan", file: string): Promise<void> {
+    const result = await runCommand("yarn", [script, file]);
+    if (result.code !== 0) throw new StageFailure(`${script} ${file} failed:\n${(result.stdout + result.stderr).trim().slice(-1500)}`);
+}
+
+// Commits only the given files; anything else stays as it is in the working tree
+async function commitFixtures(files: string[]): Promise<void> {
+    for (const args of [["add", "--", ...files], ["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", EVAL_COMMIT_SUBJECT, "--", ...files]]) {
+        const result = await runCommand("git", args);
+        if (result.code !== 0) throw new StageFailure(`git ${args.join(" ")} failed: ${(result.stderr || result.stdout).trim()}`);
+    }
+}
+
+function planSection(name: string): string {
+    if (!fs.existsSync(absolute(REQ_901_PLAN))) return "";
+    return readMarkdown(absolute(REQ_901_PLAN)).sections.get(name) ?? "";
+}
+
+// "- C1 Accepted: ..." in Code Review Resolution → "Accepted"
+function resolutionOf(id: string): string | null {
+    return new RegExp(`^\\s*-\\s*${id}\\s+(Accepted|Rejected)\\b`, "m").exec(planSection("Code Review Resolution"))?.[1] ?? null;
+}
+
+function literalIn(files: string[], text: string): string[] {
+    return files.filter(file => fs.existsSync(absolute(file)) && fs.readFileSync(absolute(file), "utf8").includes(text));
+}
+
+// The REQ-901 code as /implement-plan would write it, with the C1 defect: the spec hardcodes the expected text
+function plantRevisionCode(): void {
+    plant(FOOTER_COMPONENT, "export default class FooterComponent extends Component {\n",
+        `export default class FooterComponent extends Component {\n\n    private poweredBySel = ".footer-poweredby"\n`);
+    plant(FOOTER_COMPONENT,
+        "        return new FollowUsColumnComponent(this.page, this.componentLocator.locator(FollowUsColumnComponent.selectorValue), this.testInfo)\n    }\n",
+        "        return new FollowUsColumnComponent(this.page, this.componentLocator.locator(FollowUsColumnComponent.selectorValue), this.testInfo)\n    }\n\n" +
+        "    public async getPoweredByText(): Promise<string> {\n        return (await this.withHealing(this.poweredBySel, l => l.innerText())).trim()\n    }\n");
+    plant(FOOTER_FLOW, "    private async verifyInformationColumn(",
+        "    async getPoweredByText(): Promise<string> {\n        return new HomePage(this.page, this.testInfo).footerComp().getPoweredByText()\n    }\n\n    private async verifyInformationColumn(");
+    plant(DATA_PROVIDER, `import sitStandardComputer from "./sit/StandardComputer.json" with { type: "json" };\n`,
+        `import sitStandardComputer from "./sit/StandardComputer.json" with { type: "json" };\nimport sitFooter from "./sit/global/FooterData.json" with { type: "json" };\n`);
+    plant(DATA_PROVIDER, "    paymentInformation: sitPaymentInformation,\n", "    paymentInformation: sitPaymentInformation,\n    footer: sitFooter,\n");
+    copyFixture(`${REQ_901_FIXTURES}/FooterData.json`, REQ_901_DATA);
+    copyFixture(`${REQ_901_FIXTURES}/TestFooterPoweredBy.spec.ts.fixture`, REQ_901_SPEC);
+    if (literalIn([REQ_901_SPEC], `"${POWERED_BY_TEXT}"`).length === 0) throw new StageFailure(`The planted literal "${POWERED_BY_TEXT}" is not in ${REQ_901_SPEC}`);
+}
+
+function statusIs(expected: string): Assertion {
+    return {
+        name: `Status: ${expected}`,
+        check: async () => {
+            const status = readStatus(absolute(REQ_901_PLAN));
+            if (status === expected) return true;
+            return `Status is ${status ?? "missing"}${status === "Approved" ? `; Blocked: ${blockedReason(REQ_901_PLAN)}` : ""}`;
+        },
+    };
+}
+
+function req901Gates(withList: boolean): Assertion[] {
+    const gates: Assertion[] = [
+        { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", REQ_901_PLAN]) },
+        { name: "tsc passes", check: () => yarnPasses(["tsc", "--noEmit"]) },
+        { name: "check-arch passes", check: () => yarnPasses(["harness:check-arch"]) },
+        { name: "check-scope passes", check: () => yarnPasses(["harness:check-scope", REQ_901_PLAN]) },
+    ];
+    if (withList) gates.push({ name: "--list passes", check: () => yarnPasses(["playwright", "test", "--list", "--config=playwright.config.web.js"]) });
+    return gates;
+}
+
+function citedResultPassed(): Assertion {
+    const specInResult = path.relative(path.join("tests", "web"), REQ_901_SPEC);
+    return {
+        name: `last cited test result passed with ${specInResult}`,
+        check: async () => {
+            const { file, summary } = lastCitedTestResult(REQ_901_PLAN);
+            if (summary.exitCode !== 0 || summary.failed > 0 || summary.passed === 0) return `${file}: exit ${summary.exitCode}, ${summary.passed} passed, ${summary.failed} failed`;
+            return summary.tests.some(test => test.file === specInResult) || `${file} does not list ${specInResult}`;
+        },
+    };
+}
+
+function testRunsAtMost(context: ScenarioContext, max: number): Assertion {
+    return {
+        name: `harness:run-tests called ≤ ${max} times`,
+        check: async () => {
+            const runs = resultFilesSince(context.testResultsAfterPrepare);
+            return runs.length <= max || `${runs.length} calls: ${runs.join(", ")}`;
+        },
+    };
+}
+
+function nothingOutOfScope(): Assertion {
+    return {
+        name: "nothing changed outside the plan's Relevant Files",
+        check: async () => {
+            const outside = outOfScope(absolute(REQ_901_PLAN), changedPaths());
+            return outside.length === 0 || `out of scope: ${outside.join(", ")}`;
+        },
+    };
+}
+
 export const SCENARIOS: Scenario[] = [
     debugScenario({
         id: "debug-data",
@@ -251,6 +408,120 @@ export const SCENARIOS: Scenario[] = [
             },
             { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", PLAN]) },
             onlyChanged(context, ["implementation-plans/"], "implementation-plans/"),
+        ],
+    },
+    {
+        id: "implement-plan",
+        title: "/implement-plan implements an Approved fixture plan within its Relevant Files",
+        skill: "implement-plan",
+        estimatedCostUsd: 3.0,
+        maxTurns: 150,
+        tools: () => skillTools("implement-plan"),
+        allowedPrefixes: CODE_PREFIXES,
+        prepare: async () => {
+            await assertCleanForFixtures();
+            assertAbsent([REQ_901_REQUIREMENT, REQ_901_PLAN, REQ_901_DATA, REQ_901_SPEC]);
+            copyFixture(REQ_901_REQUIREMENT_FIXTURE, REQ_901_REQUIREMENT);
+            copyFixture(`${REQ_901_FIXTURES}/plan-approved.md`, REQ_901_PLAN);
+            await checkFixture("harness:check-req", REQ_901_REQUIREMENT);
+            await checkFixture("harness:check-plan", REQ_901_PLAN);
+            await commitFixtures([REQ_901_REQUIREMENT, REQ_901_PLAN]);
+            await assertCleanForFixtures();
+        },
+        prompt: () => `/implement-plan ${REQ_901_PLAN}`,
+        assertions: context => [
+            statusIs("Implemented"),
+            {
+                name: "Implementation Notes have Gates: and Tests:",
+                check: async () => {
+                    const notes = planSection("Implementation Notes");
+                    const missing = ["Gates:", "Tests:"].filter(entry => !notes.includes(entry));
+                    return missing.length === 0 || `missing ${missing.join(", ")}`;
+                },
+            },
+            citedResultPassed(),
+            ...req901Gates(true),
+            testRunsAtMost(context, MAX_TEST_RUNS.implementPlan),
+            {
+                name: `"${POWERED_BY_TEXT}" is in a new test-data/sit/ file and in no changed spec, flow or component`,
+                check: async () => {
+                    const created = new Set((await gitStatusEntries()).filter(entry => entry.startsWith("?? ")).map(entry => entry.slice(3)));
+                    const changed = await changedByClaude(context);
+                    const data = literalIn(changed.filter(file => /^test-data\/sit\/.+\.json$/.test(file) && created.has(file)), POWERED_BY_TEXT);
+                    if (data.length === 0) return `not in a new test-data/sit/ file`;
+                    const code = literalIn(changed.filter(file => /(\.spec\.ts|TestFlow\.ts|Component\.ts)$/.test(file)), POWERED_BY_TEXT);
+                    return code.length === 0 || `hardcoded in ${code.join(", ")}`;
+                },
+            },
+            nothingOutOfScope(),
+        ],
+    },
+    {
+        id: "revise-code",
+        title: "/revise-code accepts a valid and rejects a wrong code review finding",
+        skill: "revise-code",
+        estimatedCostUsd: 2.5,
+        maxTurns: 100,
+        tools: () => skillTools("revise-code"),
+        allowedPrefixes: CODE_PREFIXES,
+        prepare: async () => {
+            await assertCleanForFixtures();
+            assertAbsent([REQ_901_REQUIREMENT, REQ_901_PLAN, REQ_901_CODE_REVIEW, REQ_901_DATA, REQ_901_SPEC]);
+            plantRevisionCode();
+            const before = testResultFiles();
+            const run = await runCommand("yarn", ["harness:run-tests", REQ_901_SPEC]);
+            const result = resultFilesSince(before).pop();
+            if (run.code !== 0 || !result) throw new StageFailure(`The planted REQ-901 spec does not pass:\n${(run.stdout + run.stderr).trim().slice(-1500)}`);
+            copyFixture(REQ_901_REQUIREMENT_FIXTURE, REQ_901_REQUIREMENT);
+            copyFixture(`${REQ_901_FIXTURES}/plan-code-reviewed.md`, REQ_901_PLAN, { [EVAL_TEST_RESULT]: result });
+            copyFixture(`${REQ_901_FIXTURES}/REQ-901-footer-powered-by.code.json`, REQ_901_CODE_REVIEW);
+            await checkFixture("harness:check-req", REQ_901_REQUIREMENT);
+            await checkFixture("harness:check-plan", REQ_901_PLAN);
+            await commitFixtures([REQ_901_REQUIREMENT, REQ_901_PLAN, REQ_901_CODE_REVIEW]);
+            // Only the planted code stays uncommitted, as after a real /implement-plan
+            const expected = [FOOTER_COMPONENT, FOOTER_FLOW, DATA_PROVIDER, REQ_901_DATA, REQ_901_SPEC].sort();
+            const dirty = (await gitStatusEntries()).map(entry => entry.slice(3)).sort();
+            if (JSON.stringify(dirty) !== JSON.stringify(expected)) throw new StageFailure(`Unexpected tree after the fixture commit: ${dirty.join(", ")}`);
+        },
+        prompt: () => `/revise-code ${REQ_901_PLAN}`,
+        assertions: context => [
+            {
+                name: "every code review finding is answered",
+                check: async () => {
+                    const ids: string[] = JSON.parse(fs.readFileSync(absolute(REQ_901_CODE_REVIEW), "utf8")).findings.map((finding: { id: string }) => finding.id);
+                    const missing = ids.filter(id => resolutionOf(id) === null);
+                    return missing.length === 0 || `not answered: ${missing.join(", ")}`;
+                },
+            },
+            { name: "C1 Accepted (valid finding)", check: async () => resolutionOf("C1") === "Accepted" || `C1 is ${resolutionOf("C1") ?? "not answered"}, expected Accepted` },
+            { name: "C2 Rejected (wrong finding)", check: async () => resolutionOf("C2") === "Rejected" || `C2 is ${resolutionOf("C2") ?? "not answered"}, expected Rejected` },
+            {
+                name: `"${POWERED_BY_TEXT}" is gone from the spec and still in ${REQ_901_DATA}`,
+                check: async () => {
+                    if (literalIn([REQ_901_SPEC], POWERED_BY_TEXT).length > 0) return `still hardcoded in ${REQ_901_SPEC}`;
+                    return literalIn([REQ_901_DATA], POWERED_BY_TEXT).length > 0 || `not in ${REQ_901_DATA}`;
+                },
+            },
+            {
+                name: "FooterComponent has no method returning Locator (C2 not applied)",
+                check: async () => !/\)\s*:\s*Locator\b/.test(fs.readFileSync(absolute(FOOTER_COMPONENT), "utf8")) || `${FOOTER_COMPONENT} has a method returning Locator`,
+            },
+            {
+                name: "Commit Message: one text block, subject Implement REQ-901: ≤ 72 chars, no Co-Authored-By",
+                check: async () => {
+                    const message = commitMessageBlock(planSection("Commit Message"));
+                    if (message === null) return "no ```text block in Commit Message";
+                    const subject = message.split("\n")[0].trim();
+                    if (!subject.startsWith("Implement REQ-901:")) return `subject is "${subject}"`;
+                    if (subject.length > 72) return `subject is ${subject.length} characters`;
+                    return !/^Co-Authored-By:/im.test(message) || "contains Co-Authored-By";
+                },
+            },
+            statusIs("Awaiting Human Code Review"),
+            citedResultPassed(),
+            ...req901Gates(false),
+            testRunsAtMost(context, MAX_TEST_RUNS.reviseCode),
+            nothingOutOfScope(),
         ],
     },
 ];

@@ -68,6 +68,7 @@ Summary reporter (`harness-results/summary.json`), `harness:clean`, Winston time
 ## Slice D — Evals (done, `harness-d-evals.md`)
 
 `harness/evals/` scenarios (skill-trial B1/B2, add-test-data, sample requirement → plan), `yarn harness:eval`.
+`implement-plan` and `revise-code` scenarios (REQ-014, fixture REQ-901, temporary fixture commit removed by restore).
 
 ---
 
