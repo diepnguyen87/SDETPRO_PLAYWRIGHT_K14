@@ -1,6 +1,6 @@
 # Implementation Plan: Agent Evals for /implement-plan and /revise-code
 
-Status: Implemented
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-014-eval-implement-and-revise-code.md
 
 ## Objective
@@ -160,7 +160,16 @@ No Playwright spec is affected by this change; the REQ-901 spec runs inside the 
 
 ### Verification Results
 
-Filled at implementation: eval result file `harness-results/evals/<run>.json`, and per scenario passed, turns and cost.
+`yarn harness:eval implement-plan revise-code` on 2026-12-23 at `e6e27dd` (clean tree), result `harness-results/evals/2026-12-23T02-50-02-944Z.json`:
+
+| Scenario | Passed | Assertions | Turns | Cost |
+|---|---|---|---|---|
+| `implement-plan` | yes | 11/11 | 17 | $0.46 |
+| `revise-code` | yes | 14/14 | 13 | $0.43 |
+
+Restore for both: `HEAD reset to e6e27dd (1 eval commit(s) removed)`. Afterwards `git status` was clean and `git log -1` was `e6e27dd`. The only thing left was an empty `test-data/sit/global/` folder, recorded as TD-010 and removed by hand.
+
+An earlier attempt the same day (`harness-results/evals/2026-12-23T02-49-43-766Z.json`) stopped in `prepare` for both scenarios. The untracked code review output in `implementation-review/` made the tree unclean, so E1 behaved as planned: Claude was not started, there was no cost, and the restore reported `HEAD unchanged`.
 
 ## Review Resolution
 
@@ -176,6 +185,8 @@ Deviations:
 - D1: Implemented interactively in a Claude Code session with the human's approval, not through `yarn agent:implement`. The first `agent:implement` run (2026-12-22, `harness-results/agent-implement/REQ-014-eval-implement-and-revise-code-2026-12-22T01-07-07-432Z.json`) stopped with `Blocked:`, because `/implement-plan` may not change `harness/` (SKILL.md section 6, `allowed-tools`).
 - D2: `scenarios.ts` keeps its own `MAX_TEST_RUNS` (4 / 3) and the `maxTurns` values (150 / 100), with a comment pointing to `harness/agent/implement.ts`. It does not import them, because `implement.ts` runs its CLI at module level and importing it would start a run.
 - D3: `.footer-poweredby` and the text `Powered by nopCommerce` were verified on the SIT home page (HTML of `https://demowebshop.tricentis.com/`), and by a trial run of the planted spec (see Tests).
+- D4: After the AC9 run, `estimatedCostUsd` was corrected from 3.0 / 2.5 to 0.6 / 0.6 (actual cost $0.46 / $0.43, Q3). `maxTurns` is unchanged.
+- D5: AC10 friction. `restore()` leaves the empty folders of the files it deletes, recorded as TD-010 in `knowledge-base/technical-debt.md`. The Edit-only `allowed-tools` concern noted in the blocked run did not occur: the headless `/implement-plan` created `test-data/sit/global/FooterData.json` and the new spec.
 
 Gates: (after the final change)
 - `yarn tsc --noEmit` → 0 errors.
@@ -189,7 +200,26 @@ Gates: (after the final change)
 Tests:
 - Trial of the revise-code planted state (same inserts as `plantRevisionCode()`, reverted afterwards): `yarn harness:run-tests tests/web/Day25/TestFooterPoweredBy.spec.ts` → 1 passed, 0 failed, `harness-results/tests/2026-12-22T02-53-24-050Z.json`.
 - `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts` (regression spec using the footer, TD-009) → 1 passed, 0 failed, `harness-results/tests/2026-12-22T02-54-20-657Z.json`.
-- Not run yet: `yarn harness:eval implement-plan revise-code` (Verification 6, AC9). It needs a clean tree with this change committed and costs about $5.5 in Claude credits; it runs after the human's go-ahead, and its result goes to Verification Results.
+- `yarn harness:eval implement-plan revise-code` (Verification 6, AC9): both passed. See Verification › Verification Results.
+
+## Code Review Resolution
+
+OpenAI code review: `implementation-review/REQ-014-eval-implement-and-revise-code.code.md` (range `08fa698..eecc8c4`), verdict `APPROVE_WITH_CHANGES`, 1 required fix.
+
+- C1 Accepted: the AC9 eval had not been run when the code was reviewed. It has now run once at `e6e27dd`, with both scenarios passing: `implement-plan` 11/11, 17 turns, $0.46, and `revise-code` 14/14, 13 turns, $0.43 (`harness-results/evals/2026-12-23T02-50-02-944Z.json`). The result is recorded under Verification › Verification Results and in Implementation Notes › Tests.
+
+## Commit Message
+
+```text
+Record REQ-014 eval run; correct eval cost estimates
+
+- Verification Results: implement-plan 11/11 ($0.46), revise-code 14/14 ($0.43)
+- harness/evals/scenarios.ts: estimatedCostUsd 0.6 / 0.6 after the AC9 run (Q3)
+- TD-010: eval restore leaves empty folders behind
+- Code Review Resolution: C1 accepted (AC9 eval run)
+
+Code review: APPROVE_WITH_CHANGES, 1 finding. Eval: 2/2 scenarios passed.
+```
 
 ## Relevant Files
 

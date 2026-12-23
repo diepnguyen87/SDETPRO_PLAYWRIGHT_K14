@@ -41,6 +41,13 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Evidence:** REQ-011 deviation D5 — the plan's Verification ran no spec; the Day25 specs were run with `yarn harness:run-tests` only to have a cited result.
 - **Proposed fix:** allow a plan to declare `Tests: none — <reason>` (e.g. harness-only change) and let code review / accept fall back to the gate results (or to `yarn harness:test`) in that case; or have `/write-plan` always include a regression `harness:run-tests` step so the requirement is explicit.
 
+### TD-010: Eval restore leaves empty folders behind
+- **Area:** `harness/evals/run.ts` (`restore()`)
+- **Priority:** Low
+- **Problem:** `restore()` deletes the files a scenario created, but not the folders created for them. After `yarn harness:eval implement-plan revise-code`, `test-data/sit/global/` was left empty. Git does not show empty folders, so `git status` is clean and the next run is not affected, but the folder stays on disk.
+- **Evidence:** REQ-014 eval run `harness-results/evals/2026-12-23T02-50-02-944Z.json`; the folder was removed by hand.
+- **Proposed fix:** after deleting a created file, remove its parent folders while they are empty (stop at the first non-empty one or at the project root).
+
 ## Resolved
 
 ### TD-003: Plans list reference-only files in Relevant Files
