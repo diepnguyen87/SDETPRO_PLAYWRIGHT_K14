@@ -428,7 +428,7 @@ export const SCENARIOS: Scenario[] = [
         id: "write-plan-logged-in",
         title: "/write-plan plans a logged-in test by the login conventions",
         skill: "write-plan",
-        estimatedCostUsd: 1.2,
+        estimatedCostUsd: 0.8,
         maxTurns: 80,
         tools: () => skillTools("write-plan"),
         allowedPrefixes: ["implementation-plans/"],

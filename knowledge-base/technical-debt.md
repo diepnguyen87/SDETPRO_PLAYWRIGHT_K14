@@ -48,6 +48,13 @@ Priority: **High** (blocks or misleads the pipeline) · **Medium** (workaround n
 - **Evidence:** REQ-014 eval run `harness-results/evals/2026-12-23T02-50-02-944Z.json`; the folder was removed by hand.
 - **Proposed fix:** after deleting a created file, remove its parent folders while they are empty (stop at the first non-empty one or at the project root).
 
+### TD-011: A failed eval leaves no copy of what Claude wrote
+- **Area:** `harness/evals/run.ts` (`runScenario()`, `restore()`)
+- **Priority:** Low
+- **Problem:** `restore()` deletes the files Claude created, also when an assertion failed. Only the assertion reason and the first lines of Claude's summary are left, so it is hard to tell a wrong rule from a wrong plan, and a rerun costs credits and writes a different plan.
+- **Evidence:** REQ-015 first eval run `harness-results/evals/2026-12-24T02-14-16-991Z.json` (deviations D2 and D4).
+- **Proposed fix:** when a scenario fails, copy the files changed after `prepare` to `harness-results/evals/<run>/<id>/` (gitignored) before the restore; do not copy a file in which a credential value was found.
+
 ## Resolved
 
 ### TD-003: Plans list reference-only files in Relevant Files
