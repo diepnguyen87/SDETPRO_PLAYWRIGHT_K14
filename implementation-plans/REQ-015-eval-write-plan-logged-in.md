@@ -166,7 +166,7 @@ Filled after step 7 from `harness-results/evals/<timestamp>.json` (AC7); a faile
 
 | Scenario | Passed | Assertions | Turns | Cost | Restore | Result file |
 |---|---|---|---|---|---|---|
-| `write-plan-logged-in` | not run yet | — | — | — | — | — |
+| `write-plan-logged-in` (at `6b0925b`) | no: "spec does not log in itself", a false positive (D2) | 7/8 | 19 | $0.74 | ok, HEAD unchanged | `harness-results/evals/2026-12-24T02-14-16-991Z.json` |
 
 ## Review Resolution
 
@@ -179,11 +179,12 @@ OpenAI review: `implementation-review/REQ-015-eval-write-plan-logged-in.plan.jso
 
 Deviations:
 - D1: Implemented interactively in a Claude Code session after the human's approval (Q1), not through `yarn agent:implement`.
+- D2: `loginStepIssue()` no longer matches the name `LoginTestFlow` (pattern `/\bLoginTestFlow\b/` in *Plan rules*). The first eval run failed 7/8 on it, although no login action was found: Claude's plan added a check, `LoginTestFlow.verifyLoggedInHeaderLinks()`, to that flow. The login actions are still matched (`.login()`, `goto("/login")`, `inputPassword()`, `loginComp()`, `LoginPage`, "open the login page"). New blind spot: prose such as "log in with `LoginTestFlow`" without a call. The `run.check.ts` case for the bare name is replaced by one for `LoginTestFlow.login()` (issue) and one for a verify-only use (no issue).
 
 Gates:
 - `yarn tsc --noEmit` → 0 errors.
 - `yarn harness:check-arch` → PASSED.
-- `yarn harness:test` → exit 0, including the 15 new plan rule cases in `run.check.ts`.
+- `yarn harness:test` → exit 0, including the 16 new plan rule cases in `run.check.ts`.
 - `yarn harness:check-req harness/evals/fixtures/REQ-902-logged-in-header-links.md` → PASSED.
 - `yarn harness:check-scope implementation-plans/REQ-015-eval-write-plan-logged-in.md` → PASSED.
 - `yarn harness:eval --list` → `write-plan-logged-in` listed ($1.2), columns aligned.

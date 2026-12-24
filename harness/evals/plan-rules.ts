@@ -8,9 +8,9 @@ import { plannedPaths } from "../checks/scope-check.js";
 const USES_LOGIN_FIXTURE = /\btest\.use\b[\s\S]{0,80}?\bloggedIn\s*:\s*true\b/;
 const SKIPS_WITHOUT_CREDENTIAL = /\btest\.skip\b[\s\S]{0,80}?\bcredential\b/;
 
+// Login actions only: the name LoginTestFlow alone is no login step, a plan may add a check of the logged-in state to it
 const LOGIN_STEPS: Array<[RegExp, string]> = [
     [/\bgoto\(\s*["'`]\/login\b/g, `goto("/login")`],
-    [/\bLoginTestFlow\b/g, "LoginTestFlow"],
     [/\bLoginPage\w*\b/g, "LoginPage"],
     [/\bloginComp\(/g, "loginComp()"],
     [/\binputPassword\(/g, "inputPassword()"],

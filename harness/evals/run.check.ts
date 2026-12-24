@@ -86,7 +86,8 @@ function checkPlanRules(): void {
     // E2: login steps
     const stepCases: Array<[string, SamplePlan, string | null]> = [
         ["goto in a code block counts despite its comment", { spec: `${PAIRING}\n\n${FENCE}ts\nawait page.goto("/login"); // not through the fixture\n${FENCE}` }, `goto("/login")`],
-        ["LoginTestFlow in the spec", { spec: `${PAIRING}\n\nCreate \`new LoginTestFlow(page, testInfo)\`.` }, "LoginTestFlow"],
+        ["LoginTestFlow.login() in the spec", { spec: `${PAIRING}\n\nCall \`LoginTestFlow.login(email, password)\` first.` }, ".login()"],
+        ["LoginTestFlow used only to verify", { spec: `${PAIRING}\n\n${FENCE}ts\nawait new LoginTestFlow(page, testInfo).verifyLoggedInHeaderLinks();\n${FENCE}` }, null],
         ["login page step in Scenarios", { scenarios: "| 1 | Open the login page | Form shown |" }, "opening the login page"],
         ["negation in another clause", { scenarios: "This is not a guest test. Open the login page first." }, "opening the login page"],
         ["login only under TestFlow (F1)", { testFlow: "Calls `LoginTestFlow.login()`." }, null],
