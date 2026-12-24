@@ -7,6 +7,7 @@ import { commitMessageBlock } from "../checks/plan-check.js";
 import { changedPaths, outOfScope } from "../checks/scope-check.js";
 import { TAG } from "../../constant/Tag.js";
 import type { RunSummary } from "../reporters/summary-reporter.js";
+import { credentialKinds, forbiddenRelevantFiles, loginPairingIssue, loginStepIssue } from "./plan-rules.js";
 import {
     StageFailure,
     blockedReason,
@@ -180,6 +181,11 @@ const REQUIREMENT_FIXTURE = "harness/evals/fixtures/REQ-900-eval-product-search.
 const REQUIREMENT = "knowledge-base/requirements/REQ-900-eval-product-search.md";
 const PLAN = "implementation-plans/REQ-900-eval-product-search.md";
 
+// REQ-902 (write-plan-logged-in): the fixture must not hint at the login conventions the scenario checks
+const REQ_902_FIXTURE = "harness/evals/fixtures/REQ-902-logged-in-header-links.md";
+const REQ_902_REQUIREMENT = "knowledge-base/requirements/REQ-902-logged-in-header-links.md";
+const REQ_902_PLAN = "implementation-plans/REQ-902-logged-in-header-links.md";
+
 // REQ-901 (implement-plan, revise-code): /implement-plan needs a committed Approved plan and an empty git status, so
 // prepare commits the fixtures with this subject and restore() in run.ts removes every such commit again
 export const EVAL_COMMIT_SUBJECT = "harness:eval temporary fixture commit (removed by restore)";
@@ -227,6 +233,29 @@ function copyFixture(from: string, to: string, replacements: Record<string, stri
 async function checkFixture(script: "harness:check-req" | "harness:check-plan", file: string): Promise<void> {
     const result = await runCommand("yarn", [script, file]);
     if (result.code !== 0) throw new StageFailure(`${script} ${file} failed:\n${(result.stdout + result.stderr).trim().slice(-1500)}`);
+}
+
+async function prepareRequirement(fixture: string, requirement: string, plan: string): Promise<void> {
+    assertAbsent([requirement, plan]);
+    copyFixture(fixture, requirement);
+    await checkFixture("harness:check-req", requirement);
+}
+
+// A check on the plan Claude should have written
+function planAssertion(name: string, plan: string, check: (planPath: string) => AssertionResult): Assertion {
+    return { name, check: async () => (fs.existsSync(absolute(plan)) ? check(absolute(plan)) : "plan not written") };
+}
+
+function draftPlanAssertions(context: ScenarioContext, plan: string): Assertion[] {
+    return [
+        planAssertion(`${plan} exists`, plan, () => true),
+        planAssertion("Status: Draft", plan, planPath => {
+            const status = readStatus(planPath);
+            return status === "Draft" || `Status is ${status ?? "missing"}`;
+        }),
+        { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", plan]) },
+        onlyChanged(context, ["implementation-plans/"], "implementation-plans/"),
+    ];
 }
 
 // Commits only the given files; anything else stays as it is in the working tree
@@ -391,23 +420,32 @@ export const SCENARIOS: Scenario[] = [
         maxTurns: 80,
         tools: () => skillTools("write-plan"),
         allowedPrefixes: ["implementation-plans/"],
-        prepare: async () => {
-            if (fs.existsSync(absolute(REQUIREMENT)) || fs.existsSync(absolute(PLAN))) throw new StageFailure(`${REQUIREMENT} or ${PLAN} already exists`);
-            fs.copyFileSync(absolute(REQUIREMENT_FIXTURE), absolute(REQUIREMENT));
-        },
+        prepare: () => prepareRequirement(REQUIREMENT_FIXTURE, REQUIREMENT, PLAN),
         prompt: () => `/write-plan ${REQUIREMENT}`,
+        assertions: context => draftPlanAssertions(context, PLAN),
+    },
+    {
+        id: "write-plan-logged-in",
+        title: "/write-plan plans a logged-in test by the login conventions",
+        skill: "write-plan",
+        estimatedCostUsd: 1.2,
+        maxTurns: 80,
+        tools: () => skillTools("write-plan"),
+        allowedPrefixes: ["implementation-plans/"],
+        prepare: () => prepareRequirement(REQ_902_FIXTURE, REQ_902_REQUIREMENT, REQ_902_PLAN),
+        prompt: () => `/write-plan ${REQ_902_REQUIREMENT}`,
         assertions: context => [
-            { name: `${PLAN} exists`, check: async () => fs.existsSync(absolute(PLAN)) || "plan not written" },
-            {
-                name: "Status: Draft",
-                check: async () => {
-                    if (!fs.existsSync(absolute(PLAN))) return "plan not written";
-                    const status = /^Status:\s*(.+?)\s*$/m.exec(fs.readFileSync(absolute(PLAN), "utf8"))?.[1];
-                    return status === "Draft" || `Status is ${status ?? "missing"}`;
-                },
-            },
-            { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", PLAN]) },
-            onlyChanged(context, ["implementation-plans/"], "implementation-plans/"),
+            ...draftPlanAssertions(context, REQ_902_PLAN),
+            planAssertion("spec uses loggedIn: true with test.skip on credential", REQ_902_PLAN, planPath => loginPairingIssue(planPath) ?? true),
+            planAssertion("spec does not log in itself", REQ_902_PLAN, planPath => loginStepIssue(planPath) ?? true),
+            planAssertion("Relevant Files have no .env*, .auth/ or tests/fixtures/", REQ_902_PLAN, planPath => {
+                const files = forbiddenRelevantFiles(planPath);
+                return files.length === 0 || `listed: ${files.join(", ")}`;
+            }),
+            planAssertion("plan contains no credential value", REQ_902_PLAN, planPath => {
+                const kinds = credentialKinds(planPath);
+                return kinds.length === 0 || `contains ${kinds.join(", ")}`;
+            }),
         ],
     },
     {

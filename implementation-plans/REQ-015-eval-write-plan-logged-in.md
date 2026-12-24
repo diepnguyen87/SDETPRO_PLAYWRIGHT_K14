@@ -1,6 +1,6 @@
 # Implementation Plan: Agent Eval for /write-plan on a Logged-in Requirement
 
-Status: Approved
+Status: Implemented
 Requirement: knowledge-base/requirements/REQ-015-eval-write-plan-logged-in.md
 
 ## Objective
@@ -176,6 +176,20 @@ OpenAI review: `implementation-review/REQ-015-eval-write-plan-logged-in.plan.jso
 - F2 Accepted: added Verification › Verification Results (result file, turns, cost, restore) and an instruction in Verification step 7 to fill it in.
 
 ## Implementation Notes
+
+Deviations:
+- D1: Implemented interactively in a Claude Code session after the human's approval (Q1), not through `yarn agent:implement`.
+
+Gates:
+- `yarn tsc --noEmit` → 0 errors.
+- `yarn harness:check-arch` → PASSED.
+- `yarn harness:test` → exit 0, including the 15 new plan rule cases in `run.check.ts`.
+- `yarn harness:check-req harness/evals/fixtures/REQ-902-logged-in-header-links.md` → PASSED.
+- `yarn harness:check-scope implementation-plans/REQ-015-eval-write-plan-logged-in.md` → PASSED.
+- `yarn harness:eval --list` → `write-plan-logged-in` listed ($1.2), columns aligned.
+
+Tests:
+- `yarn harness:run-tests tests/web/Day25/TestCheapComponent.spec.ts` (regression spec, TD-009) → 1 passed, 0 failed, `harness-results/tests/2026-12-24T02-13-35-166Z.json`.
 
 ## Human Code Review Notes
 

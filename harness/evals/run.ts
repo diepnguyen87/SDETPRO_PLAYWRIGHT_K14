@@ -11,6 +11,8 @@ import { EVAL_COMMIT_SUBJECT, SCENARIOS, type Scenario, type ScenarioContext } f
 const EVALS_DIR = path.join("harness-results", "evals");
 const USAGE = "Usage: yarn harness:eval [--list] | <id...> | --all [--max-turns <n>]";
 
+const ID_WIDTH = Math.max(...SCENARIOS.map(scenario => scenario.id.length));
+
 type AssertionLog = { name: string; ok: boolean; reason?: string };
 
 type ScenarioLog = {
@@ -48,9 +50,9 @@ export function parseArgs(args: string[]): Selection {
 }
 
 function printList(): void {
-    console.log("id             | skill          | est.  | title");
+    console.log(`${"id".padEnd(ID_WIDTH)} | skill          | est.  | title`);
     for (const scenario of SCENARIOS) {
-        console.log(`${scenario.id.padEnd(14)} | ${scenario.skill.padEnd(14)} | $${scenario.estimatedCostUsd.toFixed(1).padEnd(4)} | ${scenario.title}`);
+        console.log(`${scenario.id.padEnd(ID_WIDTH)} | ${scenario.skill.padEnd(14)} | $${scenario.estimatedCostUsd.toFixed(1).padEnd(4)} | ${scenario.title}`);
     }
     const total = SCENARIOS.reduce((sum, scenario) => sum + scenario.estimatedCostUsd, 0);
     console.log(`--all ≈ $${total.toFixed(1)} in Claude credits. Run with ids or --all.`);
@@ -199,10 +201,10 @@ async function main(selection: Extract<Selection, { list: false }>): Promise<voi
         JSON.stringify({ startedAt: startedAt.toISOString(), finishedAt: new Date().toISOString(), maxTurns: selection.maxTurns, stoppedBy, scenarios: logs }, null, 2) + "\n",
     );
 
-    console.log("\nid             | passed | assertions | turns | cost");
+    console.log(`\n${"id".padEnd(ID_WIDTH)} | passed | assertions | turns | cost`);
     for (const log of logs) {
         const ok = log.assertions.filter(assertion => assertion.ok).length;
-        console.log(`${log.id.padEnd(14)} | ${(log.passed ? "yes" : "NO").padEnd(6)} | ${`${ok}/${log.assertions.length}`.padEnd(10)} | ${String(log.claude?.turns ?? "-").padEnd(5)} | ${log.claude?.costUsd !== undefined ? `$${log.claude.costUsd.toFixed(2)}` : "-"}${log.error ? ` — ${log.error}` : ""}`);
+        console.log(`${log.id.padEnd(ID_WIDTH)} | ${(log.passed ? "yes" : "NO").padEnd(6)} | ${`${ok}/${log.assertions.length}`.padEnd(10)} | ${String(log.claude?.turns ?? "-").padEnd(5)} | ${log.claude?.costUsd !== undefined ? `$${log.claude.costUsd.toFixed(2)}` : "-"}${log.error ? ` — ${log.error}` : ""}`);
     }
     if (stoppedBy) console.error(`STOPPED: ${stoppedBy}`);
     console.log(`Result: ${resultFile}`);
