@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { credentialKinds, forbiddenRelevantFiles, loginPairingIssue, loginStepIssue } from "./plan-rules.js";
+import { credentialKinds, forbiddenRelevantFiles, loginPairingIssue, loginStepIssue } from "./logged-in-plan-checks.js";
 import { evalCommitsOnly,resetToStartHead } from "./run.js";
 import { EVAL_COMMIT_SUBJECT } from "./scenarios.js";
 

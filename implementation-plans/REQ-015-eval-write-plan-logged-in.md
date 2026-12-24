@@ -1,6 +1,6 @@
 # Implementation Plan: Agent Eval for /write-plan on a Logged-in Requirement
 
-Status: Implemented
+Status: Accepted
 Requirement: knowledge-base/requirements/REQ-015-eval-write-plan-logged-in.md
 
 ## Objective
@@ -108,7 +108,7 @@ None.
   - AC1: the header shows the "Log out" link. AC2: the header shows neither the "Register" nor the "Log in" link. Error Cases: `- None`.
   - Out of Scope: the login form, logging out, cart, checkout, account data. One new spec file, no new page.
   - It must not mention `loggedIn`, `test.skip`, `credential`, `LoginTestFlow` or what the scenario checks; otherwise it would give Claude the answer.
-- `harness/evals/plan-rules.ts` (new): the pure functions above, each taking the plan's path (`loginPairingIssue(planPath)`, `loginStepIssue(planPath)`: `string | null`; `forbiddenRelevantFiles(planPath)`, `credentialKinds(planPath)`: `string[]`).
+- `harness/evals/logged-in-plan-checks.ts` (new): the pure functions above, each taking the plan's path (`loginPairingIssue(planPath)`, `loginStepIssue(planPath)`: `string | null`; `forbiddenRelevantFiles(planPath)`, `credentialKinds(planPath)`: `string[]`).
 - `harness/evals/scenarios.ts`:
   - `prepareRequirement(fixture, requirement, plan)`: `assertAbsent()`, `copyFixture()`, then `checkFixture("harness:check-req", ...)`.
   - `draftPlanAssertions(context, plan)`: the four assertions now inline in `write-plan` (plan exists, `Status: Draft`, `check-plan`, `onlyChanged`).
@@ -200,16 +200,34 @@ Tests:
 
 ## Human Code Review Notes
 
+- HC1: Rename `harness/evals/plan-rules.ts` to a clearer name (given in the session on 2026-12-24; new name agreed there).
+
 ## Code Review Resolution
 
+OpenAI code review: `implementation-review/REQ-015-eval-write-plan-logged-in.code.json` (range `b357cca..ddb7079`), verdict `APPROVE`, no findings.
+
+- HC1 Done: renamed to `harness/evals/logged-in-plan-checks.ts` and updated the imports in `scenarios.ts` and `run.check.ts`. The checks are unchanged, so the eval was not re-run. The old path is in Relevant Files as `(deleted)`, because it was committed in `6b0925b`.
+
 ## Commit Message
+
+```text
+Accept REQ-015: write-plan eval on a logged-in requirement
+
+- Rename harness/evals/plan-rules.ts to logged-in-plan-checks.ts (HC1)
+- Add the OpenAI code review and its resolution to the plan
+- Code is already on main: 6b0925b (scenario, plan rules), d02740f (login
+  step rule fix), ddb7079 (eval results, cost estimate, TD-011)
+
+Code review: APPROVE, no findings. Eval write-plan-logged-in: 8/8 passed.
+```
 
 ## Relevant Files
 
 - harness/evals/scenarios.ts
 - harness/evals/run.ts
 - harness/evals/run.check.ts
-- harness/evals/plan-rules.ts (new)
+- harness/evals/logged-in-plan-checks.ts (new)
+- harness/evals/plan-rules.ts (deleted)
 - harness/evals/fixtures/REQ-902-logged-in-header-links.md (new)
 - implementation-plans/agent-harness.md
 - knowledge-base/technical-debt.md

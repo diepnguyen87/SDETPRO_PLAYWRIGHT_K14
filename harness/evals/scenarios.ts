@@ -7,7 +7,7 @@ import { commitMessageBlock } from "../checks/plan-check.js";
 import { changedPaths, outOfScope } from "../checks/scope-check.js";
 import { TAG } from "../../constant/Tag.js";
 import type { RunSummary } from "../reporters/summary-reporter.js";
-import { credentialKinds, forbiddenRelevantFiles, loginPairingIssue, loginStepIssue } from "./plan-rules.js";
+import { credentialKinds, forbiddenRelevantFiles, loginPairingIssue, loginStepIssue } from "./logged-in-plan-checks.js";
 import {
     StageFailure,
     blockedReason,
