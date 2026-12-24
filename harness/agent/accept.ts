@@ -19,7 +19,7 @@ import {
 
 const RUN_LOG_DIR = path.join("harness-results", "agent-accept");
 const BRANCH = "main";
-const CO_AUTHOR = "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>";
+const CO_AUTHOR = "Co-Authored-By: Claude <noreply@anthropic.com>";
 
 async function git(args: string[], root: string = PROJECT_ROOT): Promise<string> {
     const fullArgs = ["-C", root, ...args];
