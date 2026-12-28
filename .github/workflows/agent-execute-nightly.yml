@@ -36,7 +36,7 @@ concurrency:
 jobs:
   execute:
     name: agent:execute ${{ inputs.suite || 'Regression' }}
-    runs-on: ubuntu-26.04
+    runs-on: macos-26
     # A scheduled run has no inputs: Regression on SIT
     environment: ${{ inputs.environment || 'SIT' }}
     timeout-minutes: 45
@@ -87,7 +87,8 @@ jobs:
       # Self-healing on; exit 1 on a failed, flaky, healed or skipped test
       - name: Run agent:execute
         shell: bash
-        run: yarn agent:execute --suite "${SUITE,,}" --no-debug
+        # tr, not ${SUITE,,}: macOS ships bash 3.2
+        run: yarn agent:execute --suite "$(echo "$SUITE" | tr "[:upper:]" "[:lower:]")" --no-debug
 
       # The repository is public: publish only the result JSON, with credentials and keys replaced.
       # Never upload artifacts/, traces or videos from here, they can hold typed passwords.
