@@ -32,4 +32,6 @@ check("debug: --no-debug (cap 0) lists every candidate as not debugged", titles(
 check("args: --suite smoke --no-debug", parseInput(["--suite", "smoke", "--no-debug"]), { kind: "suite", suite: "smoke" });
 check("args: --no-debug before --suite", parseInput(["--no-debug", "--suite", "smoke"]), { kind: "suite", suite: "smoke" });
 
+check("args: --suite sanity", parseInput(["--suite", "sanity"]), { kind: "suite", suite: "sanity" });
+
 if (failures > 0) process.exitCode = 1;

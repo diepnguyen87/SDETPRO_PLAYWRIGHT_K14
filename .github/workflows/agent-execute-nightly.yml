@@ -1,5 +1,5 @@
-name: Agent Execute Smoke Nightly
-run-name: agent:execute smoke (SIT)
+name: Agent Execute Nightly
+run-name: agent:execute ${{ inputs.suite || 'Regression' }} (${{ inputs.environment || 'SIT' }})
 
 on:
   schedule:
@@ -7,20 +7,44 @@ on:
     - cron: "37 22 * * *"
 
   workflow_dispatch:
+    inputs:
+      suite:
+        description: "Select test suite"
+        required: true
+        type: choice
+        options:
+          - Smoke
+          - Regression
+          - Sanity
+        default: Regression
+      environment:
+        description: "Select test environment"
+        required: true
+        type: choice
+        options:
+          - SIT
+          - UAT
+        default: SIT
 
 permissions:
   contents: read
 
 concurrency:
-  group: agent-execute-nightly
+  group: agent-execute-nightly-${{ inputs.environment || 'SIT' }}
   cancel-in-progress: false
 
 jobs:
   execute:
-    name: agent:execute --suite smoke
+    name: agent:execute ${{ inputs.suite || 'Regression' }}
     runs-on: ubuntu-26.04
-    environment: SIT
+    # A scheduled run has no inputs: Regression on SIT
+    environment: ${{ inputs.environment || 'SIT' }}
     timeout-minutes: 45
+
+    env:
+      SUITE: ${{ inputs.suite || 'Regression' }}
+      ENVIRONMENT_NAME: ${{ inputs.environment || 'SIT' }}
+      TEST_ENV: ${{ inputs.environment == 'UAT' && 'uat' || 'sit' }}
 
     steps:
       - name: Checkout source code
@@ -29,7 +53,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 24
 
@@ -37,7 +61,7 @@ jobs:
         run: corepack enable
 
       - name: Setup Yarn cache
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: yarn
@@ -51,18 +75,19 @@ jobs:
       - name: Create env files
         env:
           SHARED_ENV: ${{ secrets.ENV_FILE_BASE64 }}
-          SIT_ENV: ${{ secrets.ENV_FILE_BASE64_SIT }}
+          ENVIRONMENT_ENV: ${{ inputs.environment == 'UAT' && secrets.ENV_FILE_BASE64_UAT || inputs.environment != 'UAT' && secrets.ENV_FILE_BASE64_SIT || '' }}
         run: |
-          if [ -z "$SHARED_ENV" ] || [ -z "$SIT_ENV" ]; then
-            echo "Missing secret ENV_FILE_BASE64 or ENV_FILE_BASE64_SIT"
+          if [ -z "$SHARED_ENV" ] || [ -z "$ENVIRONMENT_ENV" ]; then
+            echo "Missing secret ENV_FILE_BASE64 or ENV_FILE_BASE64_$ENVIRONMENT_NAME"
             exit 1
           fi
           echo "$SHARED_ENV" | base64 -d > .env
-          echo "$SIT_ENV" | base64 -d > .env.sit
+          echo "$ENVIRONMENT_ENV" | base64 -d > ".env.$TEST_ENV"
 
       # Self-healing on; exit 1 on a failed, flaky, healed or skipped test
       - name: Run agent:execute
-        run: yarn agent:execute --suite smoke --no-debug
+        shell: bash
+        run: yarn agent:execute --suite "${SUITE,,}" --no-debug
 
       # The repository is public: publish only the result JSON, with credentials and keys replaced.
       # Never upload artifacts/, traces or videos from here, they can hold typed passwords.
@@ -78,7 +103,7 @@ jobs:
 
           const source = path.join("harness-results", "execute");
           const target = path.join(process.env.RUNNER_TEMP, "execute-result");
-          const secrets = [".env", ".env.sit"]
+          const secrets = [".env", `.env.${process.env.TEST_ENV}`]
               .filter(file => fs.existsSync(file))
               .flatMap(file => Object.entries(parseEnv(fs.readFileSync(file, "utf8"))))
               .filter(([key, value]) => /^(LOGIN|REGISTER)_|KEY|PASSWORD|TOKEN|SECRET/.test(key) && value.length >= 4)
@@ -90,7 +115,7 @@ jobs:
           fs.mkdirSync(target, { recursive: true });
           for (const file of files) fs.writeFileSync(path.join(target, file), redact(fs.readFileSync(path.join(source, file), "utf8")));
 
-          const lines = ["## agent:execute --suite smoke", ""];
+          const lines = [`## agent:execute ${process.env.SUITE} (${process.env.ENVIRONMENT_NAME})`, ""];
           const resultFile = files.find(file => !file.endsWith(".summary.json"));
           if (!resultFile) {
               lines.push("No result: the run stopped before the tests finished, see the job log.");
@@ -116,7 +141,7 @@ jobs:
         if: always() && steps.collect.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
-          name: agent-execute-smoke
+          name: ${{ env.ENVIRONMENT_NAME }}-${{ env.SUITE }}-agent-execute
           path: ${{ runner.temp }}/execute-result
           if-no-files-found: ignore
           retention-days: 14
@@ -129,8 +154,8 @@ jobs:
           webhook-type: incoming-webhook
           payload: |
             text: |
-              ❌ agent:execute smoke: ${{ job.status }}
+              ❌ agent:execute ${{ env.SUITE }}:${{ job.status }}
               Repository: ${{ github.repository }}
               Branch: ${{ github.ref_name }}
-              Environment: SIT
+              Environment: ${{ env.ENVIRONMENT_NAME }}
               Run details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

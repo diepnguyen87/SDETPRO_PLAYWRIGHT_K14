@@ -1,7 +1,7 @@
 // Harness runner for pipeline stage 7: execute with self-healing on, collect the result per test, and write a
 // /debug-failure report for each test that still fails. Never changes code.
 //   yarn agent:execute implementation-plans/<plan>.md     (Status: Accepted → spec files of its last cited test result)
-//   yarn agent:execute --suite smoke|regression
+//   yarn agent:execute --suite smoke|regression|sanity
 //   yarn agent:execute --spec <file...>
 // --no-debug skips the /debug-failure reports (no Claude CLI needed, e.g. in CI). With CI set, a skipped test is not clean.
 import fs from "node:fs";
@@ -25,8 +25,8 @@ const SUMMARY_FILE = path.join("harness-results", "summary.json");
 const PROJECT = "Desktop Chromium";
 const MAX_DEBUG = 3;
 const DEBUG_MAX_TURNS = 40;
-const SUITES: Record<string, string> = { smoke: TAG.smoke, regression: TAG.regression };
-const USAGE = "Usage: yarn agent:execute implementation-plans/<plan>.md | --suite smoke|regression | --spec <file...> [--no-debug]";
+const SUITES: Record<string, string> = { smoke: TAG.smoke, regression: TAG.regression, sanity: TAG.sanity };
+const USAGE = "Usage: yarn agent:execute implementation-plans/<plan>.md | --suite smoke|regression|sanity | --spec <file...> [--no-debug]";
 
 type Input = { kind: "plan"; plan: string } | { kind: "suite"; suite: string } | { kind: "spec"; specs: string[] };
 
