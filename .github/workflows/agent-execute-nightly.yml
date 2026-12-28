@@ -1,0 +1,136 @@
+name: Agent Execute Smoke Nightly
+run-name: agent:execute smoke (SIT)
+
+on:
+  schedule:
+    # 22:37 UTC = 05:37 Asia/Ho_Chi_Minh
+    - cron: "37 22 * * *"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-execute-nightly
+  cancel-in-progress: false
+
+jobs:
+  execute:
+    name: agent:execute --suite smoke
+    runs-on: ubuntu-26.04
+    environment: SIT
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Yarn cache
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Playwright browser
+        run: yarn playwright install --with-deps chromium
+
+      - name: Create env files
+        env:
+          SHARED_ENV: ${{ secrets.ENV_FILE_BASE64 }}
+          SIT_ENV: ${{ secrets.ENV_FILE_BASE64_SIT }}
+        run: |
+          if [ -z "$SHARED_ENV" ] || [ -z "$SIT_ENV" ]; then
+            echo "Missing secret ENV_FILE_BASE64 or ENV_FILE_BASE64_SIT"
+            exit 1
+          fi
+          echo "$SHARED_ENV" | base64 -d > .env
+          echo "$SIT_ENV" | base64 -d > .env.sit
+
+      # Self-healing on; exit 1 on a failed, flaky, healed or skipped test
+      - name: Run agent:execute
+        run: yarn agent:execute --suite smoke --no-debug
+
+      # The repository is public: publish only the result JSON, with credentials and keys replaced.
+      # Never upload artifacts/, traces or videos from here, they can hold typed passwords.
+      - name: Collect redacted result
+        id: collect
+        if: always()
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/collect.cjs" <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const { parseEnv } = require("node:util");
+
+          const source = path.join("harness-results", "execute");
+          const target = path.join(process.env.RUNNER_TEMP, "execute-result");
+          const secrets = [".env", ".env.sit"]
+              .filter(file => fs.existsSync(file))
+              .flatMap(file => Object.entries(parseEnv(fs.readFileSync(file, "utf8"))))
+              .filter(([key, value]) => /^(LOGIN|REGISTER)_|KEY|PASSWORD|TOKEN|SECRET/.test(key) && value.length >= 4)
+              .flatMap(([, value]) => [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)])
+              .sort((a, b) => b.length - a.length);
+          const redact = text => secrets.reduce((result, secret) => result.replaceAll(secret, "***"), text);
+
+          const files = fs.existsSync(source) ? fs.readdirSync(source).filter(file => file.endsWith(".json")) : [];
+          fs.mkdirSync(target, { recursive: true });
+          for (const file of files) fs.writeFileSync(path.join(target, file), redact(fs.readFileSync(path.join(source, file), "utf8")));
+
+          const lines = ["## agent:execute --suite smoke", ""];
+          const resultFile = files.find(file => !file.endsWith(".summary.json"));
+          if (!resultFile) {
+              lines.push("No result: the run stopped before the tests finished, see the job log.");
+          } else {
+              const result = JSON.parse(fs.readFileSync(path.join(target, resultFile), "utf8"));
+              const { passed, failed, flaky, skipped, healed } = result.totals;
+              const cell = text => String(text).replaceAll("|", "\\|");
+              lines.push(`**${result.clean ? "Clean" : "Not clean"}**: ${passed} passed, ${failed} failed, ${flaky} flaky, ${skipped} skipped, ${healed} healed`, "");
+              lines.push("| Status | Healing | Test |", "|---|---|---|");
+              for (const test of result.tests) lines.push(`| ${test.status} | ${test.healing.outcome} | ${cell(test.title)} |`);
+              for (const patch of result.healingPatches.filter(({ file }) => !file.endsWith(".bak"))) {
+                  lines.push("", `### Healing patch: ${patch.file}`, "", "````diff", patch.diff.trimEnd(), "````");
+              }
+          }
+          const summaryFile = files.find(file => file.endsWith(".summary.json"));
+          const errors = summaryFile ? JSON.parse(fs.readFileSync(path.join(target, summaryFile), "utf8")).run?.errors ?? [] : [];
+          if (errors.length > 0) lines.push("", "### Run errors", "", "````text", ...new Set(errors), "````");
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n") + "\n");
+          EOF
+          node "$RUNNER_TEMP/collect.cjs"
+
+      - name: Upload result
+        if: always() && steps.collect.outcome == 'success'
+        uses: actions/upload-artifact@v6
+        with:
+          name: agent-execute-smoke
+          path: ${{ runner.temp }}/execute-result
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Notify Slack
+        if: failure() || cancelled()
+        uses: slackapi/slack-github-action@v3.0.3
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            text: |
+              ❌ agent:execute smoke: ${{ job.status }}
+              Repository: ${{ github.repository }}
+              Branch: ${{ github.ref_name }}
+              Environment: SIT
+              Run details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

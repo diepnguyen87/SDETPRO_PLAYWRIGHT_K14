@@ -3,6 +3,7 @@
 //   yarn agent:execute implementation-plans/<plan>.md     (Status: Accepted → spec files of its last cited test result)
 //   yarn agent:execute --suite smoke|regression
 //   yarn agent:execute --spec <file...>
+// --no-debug skips the /debug-failure reports (no Claude CLI needed, e.g. in CI). With CI set, a skipped test is not clean.
 import fs from "node:fs";
 import path from "node:path";
 import { PROJECT_ROOT, isMainModule } from "../checks/markdown.js";
@@ -25,7 +26,7 @@ const PROJECT = "Desktop Chromium";
 const MAX_DEBUG = 3;
 const DEBUG_MAX_TURNS = 40;
 const SUITES: Record<string, string> = { smoke: TAG.smoke, regression: TAG.regression };
-const USAGE = "Usage: yarn agent:execute implementation-plans/<plan>.md | --suite smoke|regression | --spec <file...>";
+const USAGE = "Usage: yarn agent:execute implementation-plans/<plan>.md | --suite smoke|regression | --spec <file...> [--no-debug]";
 
 type Input = { kind: "plan"; plan: string } | { kind: "suite"; suite: string } | { kind: "spec"; specs: string[] };
 
@@ -73,6 +74,12 @@ export function selectForDebug(tests: TestSummary[], cap = MAX_DEBUG): { debug: 
     return { debug: candidates.slice(0, cap), notDebugged: candidates.slice(cap) };
 }
 
+// skipsAllowed is false in CI: missing credentials skip the login tests, which must not look like a pass
+export function isClean(playwrightExit: number, summary: Pick<RunSummary, "run" | "sourceChanges">, debugFailures: number, skipsAllowed: boolean): boolean {
+    const { failed, flaky, healed, skipped } = summary.run.totals;
+    return playwrightExit === 0 && failed === 0 && flaky === 0 && healed === 0 && summary.sourceChanges.length === 0 && debugFailures === 0 && (skipsAllowed || skipped === 0);
+}
+
 const slug = (text: string) => text.replace(/\W+/g, "_");
 
 function patchDiff(file: string): Promise<string> {
@@ -82,7 +89,7 @@ function patchDiff(file: string): Promise<string> {
     });
 }
 
-async function execute(input: Input): Promise<void> {
+async function execute(input: Input, maxDebug: number): Promise<void> {
     const startedAt = new Date();
     const run = startedAt.toISOString().replace(/[:.]/g, "-");
     const label = input.kind === "plan" ? input.plan : input.kind === "suite" ? `suite-${input.suite}` : "spec";
@@ -137,7 +144,7 @@ async function execute(input: Input): Promise<void> {
             return { detail: current.sourceChanges.length === 0 ? "none" : `${current.sourceChanges.length} file(s) changed — review the patch, the .bak is kept` };
         });
 
-        const { debug, notDebugged: skipped } = selectForDebug(current.tests);
+        const { debug, notDebugged: skipped } = selectForDebug(current.tests, maxDebug);
         notDebugged = skipped.map(test => test.title);
         for (const test of debug) {
             const row = rows.find(candidate => candidate.title === test.title && candidate.file === test.file)!;
@@ -158,7 +165,7 @@ async function execute(input: Input): Promise<void> {
             }
         }
 
-        const clean = playwrightExit === 0 && current.run.totals.failed === 0 && current.run.totals.flaky === 0 && current.run.totals.healed === 0 && current.sourceChanges.length === 0 && debugFailures === 0;
+        const clean = isClean(playwrightExit, current, debugFailures, !process.env.CI);
         await runner.stage("write result", async () => {
             const resultFile = path.join(EXECUTE_DIR, `${run}.json`);
             const result = {
@@ -179,10 +186,10 @@ async function execute(input: Input): Promise<void> {
             return { detail: resultFile };
         });
 
-        printTable(rows, healingPatches, notDebugged);
+        printTable(rows, healingPatches, notDebugged, maxDebug);
         // The runner completed; the exit code carries the test outcome
         runner.finish(true);
-        console.log(clean ? "RESULT: clean — every test passed without healing" : "RESULT: not clean — failed tests, healing or debug errors above (exit 1)");
+        console.log(clean ? "RESULT: clean — every test passed without healing" : "RESULT: not clean — failed tests, healing, debug errors or (in CI) skipped tests above (exit 1)");
         if (!clean) process.exitCode = 1;
     } catch {
         runner.finish(false);
@@ -190,19 +197,20 @@ async function execute(input: Input): Promise<void> {
     }
 }
 
-function printTable(rows: TestRow[], patches: Array<{ file: string }>, notDebugged: string[]): void {
+function printTable(rows: TestRow[], patches: Array<{ file: string }>, notDebugged: string[], maxDebug: number): void {
     console.log("\nstatus     | healing  | category    | test → report");
     for (const row of rows) {
         const detail = row.report ?? row.debugError ?? "";
         console.log(`${row.status.padEnd(10)} | ${row.healing.outcome.padEnd(8)} | ${(row.category ?? "").padEnd(11)} | ${row.title}${detail ? ` → ${detail}` : ""}`);
     }
     if (patches.length > 0) console.log(`Healing patches (uncommitted, review them): ${patches.map(patch => patch.file).join(", ")}`);
-    if (notDebugged.length > 0) console.log(`Not debugged (cap ${MAX_DEBUG}): ${notDebugged.join("; ")}`);
+    if (notDebugged.length > 0) console.log(`Not debugged (${maxDebug === 0 ? "--no-debug" : `cap ${maxDebug}`}): ${notDebugged.join("; ")}`);
 }
 
 if (isMainModule(import.meta.url)) {
     try {
-        void execute(parseInput(process.argv.slice(2)));
+        const args = process.argv.slice(2);
+        void execute(parseInput(args), args.includes("--no-debug") ? 0 : MAX_DEBUG);
     } catch (error) {
         console.error(error instanceof Error ? error.message : error);
         process.exitCode = 2;
