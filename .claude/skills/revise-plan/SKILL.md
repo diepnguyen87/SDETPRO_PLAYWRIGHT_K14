@@ -1,7 +1,7 @@
 ---
 name: revise-plan
 description: Revise an implementation plan in implementation-plans/ after the OpenAI plan review (Status Plan Reviewed) or after the human sent it back (Status Changes Requested), answering every finding or review note, then hand it to the human. Use when asked to revise, address review findings for, or rework an implementation plan.
-allowed-tools: Read, Grep, Glob, Edit(implementation-plans/**), Bash(yarn harness:check-plan *)
+allowed-tools: Read, Grep, Glob, Edit(implementation-plans/**), Edit(knowledge-base/test-cases/**), Bash(yarn harness:check-plan *), Bash(yarn testcases:export)
 ---
 
 # Revise an Implementation Plan
@@ -9,7 +9,7 @@ allowed-tools: Read, Grep, Glob, Edit(implementation-plans/**), Bash(yarn harnes
 Input: a plan path, e.g. `implementation-plans/REQ-001-remove-cart-items.md`.
 Output: the same file, revised, with `Status: Awaiting Human Review`.
 
-This skill may run headless (`claude -p`). **Never stop to ask the user.** Edit only the plan file.
+This skill may run headless (`claude -p`). **Never stop to ask the user.** Edit only the plan file and the plan's test cases (`knowledge-base/test-cases/<area>.md`).
 
 ## 1. Gate
 Read the plan's `Status:` line.
@@ -40,9 +40,10 @@ Do not revisit `F<n>` lines already resolved, and do not run the OpenAI review a
 
 ## 5. Keep the plan consistent
 After the changes, re-read the whole plan: Traceability rows, scenario count, Verification commands, Risks and Relevant Files (`(new)` markers) must agree with each other; Relevant Files lists only changed files, read-only files are in Files Read. Remove anything made obsolete.
+When the planned tests, their steps or expected results changed, update their rows in `knowledge-base/test-cases/<area>.md` (rules in its `_TEMPLATE.md`); remove the rows of tests no longer planned.
 
 ## 6. Validate and hand over
-Set `Status: Awaiting Human Review`, run `yarn harness:check-plan <plan>` and fix the plan until it passes.
+Set `Status: Awaiting Human Review`, run `yarn harness:check-plan <plan>` and, when the plan has test cases, `yarn testcases:export`; fix until both pass.
 
 ## 7. Report
 Counts of Accepted / Rejected findings (or Done / Declined notes), the main plan changes, and anything the human should look at closely.

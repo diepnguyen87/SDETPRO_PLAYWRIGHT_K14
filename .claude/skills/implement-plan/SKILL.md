@@ -1,7 +1,7 @@
 ---
 name: implement-plan
 description: Implement an Approved implementation plan in implementation-plans/ — write the code it describes, run the gates and its specs until they pass, record Implementation Notes and set Status Implemented. Use when asked to implement, build or code an approved plan.
-allowed-tools: Read, Grep, Glob, Edit(models/**), Edit(test-flows/**), Edit(tests/web/**), Edit(test-data/**), Edit(constant/**), Edit(config/pages.json), Edit(implementation-plans/**), Bash(yarn tsc *), Bash(yarn harness:check-plan *), Bash(yarn harness:check-arch *), Bash(yarn harness:check-scope *), Bash(yarn harness:run-tests *), Bash(yarn playwright test --list *), Bash(git status *), Bash(git diff *), mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_fill_form, mcp__playwright__browser_select_option, mcp__playwright__browser_press_key, mcp__playwright__browser_hover, mcp__playwright__browser_wait_for, mcp__playwright__browser_navigate_back, mcp__playwright__browser_close
+allowed-tools: Read, Grep, Glob, Edit(models/**), Edit(test-flows/**), Edit(tests/web/**), Edit(test-data/**), Edit(constant/**), Edit(config/pages.json), Edit(knowledge-base/test-cases/**), Edit(implementation-plans/**), Bash(yarn testcases:export), Bash(yarn tsc *), Bash(yarn harness:check-plan *), Bash(yarn harness:check-arch *), Bash(yarn harness:check-scope *), Bash(yarn harness:run-tests *), Bash(yarn playwright test --list *), Bash(git status *), Bash(git diff *), mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_fill_form, mcp__playwright__browser_select_option, mcp__playwright__browser_press_key, mcp__playwright__browser_hover, mcp__playwright__browser_wait_for, mcp__playwright__browser_navigate_back, mcp__playwright__browser_close
 ---
 
 # Implement an Approved Plan
@@ -26,6 +26,8 @@ Make exactly the changes under *Changes by Layer*, in this order: Component → 
   `dynamic<Name>` templates, data through `TestDataProvider`, tags from `TAG`, specs import `test` from `tests/fixtures/base.ts`.
 - New page → `/add-page` conventions (extends `BasePage`, registered in `config/pages.json`). New data → `/add-test-data`
   conventions (SIT only, registered in `sitData`).
+- When Relevant Files list a `knowledge-base/test-cases/` file, its rows for this requirement are the expected behaviour of the tests.
+  Change a row only when the real steps, expected result or test title differ from it, and record that as a deviation.
 - Do not add anything the plan does not ask for, and do not refactor surrounding code.
 - After each edit the PostToolUse hook runs `tsc` and `arch-check` on the file; fix what it reports before moving on.
 
@@ -70,7 +72,8 @@ Add `## Implementation Notes` to the plan (before *Relevant Files*) with:
 - `Tests:` — each spec run, passed / failed, duration, and the `harness-results/tests/<timestamp>.json` path.
 - `Blocked:` — only when stopping: the failure, the evidence and what was tried.
 
-All gates and tests pass → set `Status: Implemented` and run `yarn harness:check-plan <plan>`.
+All gates and tests pass → set `Status: Implemented` and run `yarn harness:check-plan <plan>`, then, when Relevant Files list a
+`knowledge-base/test-cases/` file, `yarn testcases:export` (from this status on every test case must match a test) and fix its rows.
 Otherwise leave `Status: Approved`. Never commit and never revert files.
 
 ## 8. Report

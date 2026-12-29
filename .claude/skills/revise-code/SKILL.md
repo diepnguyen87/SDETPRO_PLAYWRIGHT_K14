@@ -1,7 +1,7 @@
 ---
 name: revise-code
 description: Revise the implemented code of a plan in implementation-plans/ after the OpenAI code review (Status Code Reviewed) or after the human sent the code back (Status Code Changes Requested), answering every finding or code review note, re-running the gates and tests, then hand it to the human. Use when asked to revise code, address code review findings, or rework an implementation.
-allowed-tools: Read, Grep, Glob, Edit(models/**), Edit(test-flows/**), Edit(tests/web/**), Edit(test-data/**), Edit(constant/**), Edit(config/pages.json), Edit(implementation-plans/**), Bash(yarn tsc *), Bash(yarn harness:check-plan *), Bash(yarn harness:check-arch *), Bash(yarn harness:check-scope *), Bash(yarn harness:run-tests *), Bash(yarn playwright test --list *), Bash(git status *), Bash(git diff *), mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_fill_form, mcp__playwright__browser_select_option, mcp__playwright__browser_press_key, mcp__playwright__browser_hover, mcp__playwright__browser_wait_for, mcp__playwright__browser_navigate_back, mcp__playwright__browser_close
+allowed-tools: Read, Grep, Glob, Edit(models/**), Edit(test-flows/**), Edit(tests/web/**), Edit(test-data/**), Edit(constant/**), Edit(config/pages.json), Edit(knowledge-base/test-cases/**), Edit(implementation-plans/**), Bash(yarn testcases:export), Bash(yarn tsc *), Bash(yarn harness:check-plan *), Bash(yarn harness:check-arch *), Bash(yarn harness:check-scope *), Bash(yarn harness:run-tests *), Bash(yarn playwright test --list *), Bash(git status *), Bash(git diff *), mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_click, mcp__playwright__browser_type, mcp__playwright__browser_fill_form, mcp__playwright__browser_select_option, mcp__playwright__browser_press_key, mcp__playwright__browser_hover, mcp__playwright__browser_wait_for, mcp__playwright__browser_navigate_back, mcp__playwright__browser_close
 ---
 
 # Revise Implemented Code
@@ -43,6 +43,8 @@ Same rules as `/implement-plan` sections 3 and 6:
   `dynamic<Name>` templates, data through `TestDataProvider`, tags from `TAG`, specs import `test` from `tests/fixtures/base.ts`.
 - Only files in the plan's Relevant Files. A fix needed outside them, in the self-healing pipeline, in `harness/` or in `.claude/`
   → do not make it; reject the finding / decline the note with that reason, or record `Blocked:` if the code cannot be accepted without it.
+- When a fix changes the steps, expected result or title of a test, update its row in the `knowledge-base/test-cases/` file listed in
+  Relevant Files and run `yarn testcases:export` until it passes.
 - No refactoring beyond the finding or note.
 
 ## 6. Gates and tests

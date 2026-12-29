@@ -104,6 +104,7 @@ Design: `implementation-plans/agent-harness.md`.
 
 - **Requirement:** `knowledge-base/requirements/REQ-<nnn>-<slug>.md` per `_TEMPLATE.md`; criteria `- [ ] AC<n>: ...`, errors `- E<n>: ...`, no secrets. Check: `yarn harness:check-req <file>`.
 - **Plan:** per `implementation-plans/_TEMPLATE.md` — `Status:` + `Requirement:` lines, a traceability row per `AC<n>`/`E<n>` (or `Not automated: <reason>`), `## Review Resolution`, `## Relevant Files` (only files the plan changes; new files marked `(new)`, removed files `(deleted)`), optional `## Files Read` after it (files only read, never in scope). Check: `yarn harness:check-plan <file>` (plans without `Status:`/`Requirement:` are skipped).
+- **Test cases:** manual test cases for people, `knowledge-base/test-cases/<area>.md` per `_TEMPLATE.md`; every tagged test has exactly one row. `/write-plan` writes them with the plan (listed in Relevant Files, no plan section); a test or flow change updates its row. Export and check: `yarn testcases:export`.
 
 ### Status lifecycle
 
@@ -114,20 +115,21 @@ Design: `implementation-plans/agent-harness.md`.
 
 | Command | Does | Stops at |
 |---|---|---|
-| `yarn agent:plan <req>` | check-req → `/write-plan` → check-plan → OpenAI review → `/revise-plan` → check-plan. Claude may only change `implementation-plans/` / `implementation-review/` | `Awaiting Human Review` |
+| `yarn agent:plan <req>` | check-req → `/write-plan` → check-plan → OpenAI review → `/revise-plan` → check-plan → `testcases:export`. Claude may only change `implementation-plans/` / `implementation-review/` / `knowledge-base/test-cases/` | `Awaiting Human Review` |
 | `yarn agent:plan --revise <plan>` | human notes `- H<n>:` + `Status: Changes Requested`; each `H<n>` answered `Done`/`Declined` | `Awaiting Human Review` |
 | `yarn agent:implement <plan>` | needs `Approved` committed + clean tree. `/implement-plan` (code + `harness:run-tests`) → gates → OpenAI code review → `/revise-code` (fix + rerun `harness:run-tests`) → gates. Both run the specs in the plan's `## Verification` plus existing specs that use the changed code. `check-scope` after each stage; max `harness:run-tests` calls: 4 implement / 3 revise | `Awaiting Human Code Review` |
 | `yarn agent:implement --revise <plan>` | human notes `- HC<n>:` + `Status: Code Changes Requested`; each answered `Done`/`Declined` | `Awaiting Human Code Review` |
 | `yarn agent:accept <plan>` | needs `Accepted`. Gates → re-run cited specs → commit on `main` (no push) with the plan's `## Commit Message` (subject ≤ 72 chars, no trailer) + `Co-Authored-By` | committed |
 | `yarn agent:execute <plan> \| --suite smoke\|regression\|sanity \| --spec <files>` | needs no modified tracked file. Clean → run with healing **on** → healing patches left uncommitted for the human; up to 3 failed tests get `/debug-failure --report` (`--no-debug`: none). Never fixes code. Regression runs nightly in `agent-execute-nightly.yml` | exit 0 only if all pass without healing (with `CI` set: and none skipped) |
 
-Gates = `tsc`, `check-arch`, `check-scope`, `--list`, last cited test passed. Logs go to `harness-results/agent-<stage>/` (gitignored).
+Gates = `tsc`, `check-arch`, `check-scope`, `--list`, `testcases:export`, last cited test passed. Logs go to `harness-results/agent-<stage>/` (gitignored).
 
 ### Gate tools
 
 - `yarn harness:check-arch [files...] [--all]` — machine rules: R1 CSS/XPath action/read/`.all()`/`expect()` outside `withHealing()` · R2 CSS/XPath `Locator` getter · R3 `this.page.*()` in flows · R4 non-`goto` page API in specs · R4b page/component instances in specs · R5 `waitForTimeout` · R6 `test` not from `base.ts` · R7 data not via `TestDataProvider` · R8 `test.only` · R9 tags not from `TAG` · R10 page not in `pages.json`. Default: `.ts` changed vs `HEAD`; only new violations fail (baseline `harness/checks/arch-baseline.json`, updated only by a human).
 - `yarn harness:check-scope <plan>` — every changed file must be in Relevant Files (`folder/` covers the folder), the plan itself, or `implementation-review/`.
 - `yarn harness:run-tests <spec...> [--grep <title>]` — **the only way agents run specs** (healing off, `--forbid-only`, Desktop Chromium, results in `harness-results/tests/<timestamp>.json`). A `.only` fails the whole run: remove it (or report it if out of scope), never split the run.
+- `yarn testcases:export` — writes `harness-results/testcases/` (`test-cases.html`, one `<area>.xlsx` per area); fails when a test case and the tagged tests do not match. Tests not in the code yet are exported as `Planned` until the plan of their REQ is `Implemented`.
 - `yarn harness:clean [--dry-run] [--mcp]` — removes `artifacts/`, `logs/`, `test-results/`, `playwright-report/`, `allure-*` (`--mcp` also `.playwright-mcp/`); never `harness-results/`, `.auth/`, `implementation-review/`, `*.bak`, `*.healing.lock`.
 - `yarn harness:check-failure-report <file>` — validates a `/debug-failure` JSON report (location, fields, enums, cited files exist, no secrets).
 - `yarn harness:test` — regression tests for the harness itself, run manually after changing `harness/` (no AI, not in CI or runners): arch rules (`harness/checks/fixtures/**/*.fixture`, first line `// expect: R1, R5` / `R1=3` / `none`), summary reporter, failure-report check, plan/scope `(new)`/`(deleted)` markers and `## Files Read`, `agent:accept` staging, `agent:execute` clean verdict, eval restore and login rules, AI review file lists. `X.ts` is covered by `X.check.ts` in the same folder, one file per check. Add a fixture when a rule changes.

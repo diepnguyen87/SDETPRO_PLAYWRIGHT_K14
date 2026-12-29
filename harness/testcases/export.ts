@@ -1,13 +1,16 @@
 // Exports the manual test cases in knowledge-base/test-cases/*.md for people to read and execute.
 //   yarn testcases:export
-// Writes test-cases.html (all areas) and one <area>.xlsx per area to harness-results/testcases/. Writes nothing and exits 1 when a test case is
-// malformed or its Automation Mapping does not match the tagged tests (spec, title, suite) Playwright lists.
+// Writes test-cases.html (all areas) and one <area>.xlsx per area to harness-results/testcases/. Writes nothing and
+// exits 1 when a test case is malformed or its Automation Mapping does not match the tagged tests (spec, title, suite)
+// Playwright lists. A test that is not in the code yet is exported as "Planned" until the plan of its REQ is Implemented.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { TAG } from "../../constant/Tag.js";
+import { PLANS_DIR, readStatus } from "../agent/runner.js";
 import { PROJECT_ROOT, readMarkdown } from "../checks/markdown.js";
+import { STATUSES } from "../checks/plan-check.js";
 import { toXlsx } from "./xlsx.js";
 
 const SOURCE_DIR = path.join(PROJECT_ROOT, "knowledge-base", "test-cases");
@@ -16,7 +19,7 @@ const LIST_COLUMNS = ["#", "Summary", "Steps", "Test data", "Expected"];
 const MAPPING_COLUMNS = ["#", "Spec", "Test title", "Suite", "Requirement"];
 const RESULT_COLUMNS = ["Actual", "Pass/Fail", "Tester", "Date"];
 
-type TestCase = { id: string; summary: string; steps: string; data: string; expected: string; spec: string; title: string; suite: string; requirement: string };
+type TestCase = { id: string; summary: string; steps: string; data: string; expected: string; spec: string; title: string; suite: string; requirement: string; planned: boolean };
 type Area = { title: string; notes: string[]; cases: TestCase[] };
 type ListedSuite = { title: string; specs?: Array<{ title: string }>; suites?: ListedSuite[] };
 
@@ -54,7 +57,7 @@ function readArea(fileName: string): Area {
         }
         if (stepNumbers(steps) !== stepNumbers(expected)) issues.push(`${fileName}: ${id} Expected numbers do not match the step numbers`);
         const [, spec, testTitle, suite, requirement] = mapped.map(cell => cell.replace(/`/g, ""));
-        cases.push({ id, summary, steps, data, expected, spec, title: testTitle, suite, requirement });
+        cases.push({ id, summary, steps, data, expected, spec, title: testTitle, suite, requirement, planned: false });
     }
     for (const id of mapping.keys()) issues.push(`${fileName}: ${id} is mapped but not in the Test Case List`);
 
@@ -94,15 +97,30 @@ function testKey(spec: string, title: string, suite: string): string {
     return `${spec} | ${title} | ${suite}`;
 }
 
+// True while the plan of a REQ the test case cites has not reached Implemented
+function isPlanned(requirement: string): boolean {
+    const plans = fs.readdirSync(path.join(PROJECT_ROOT, PLANS_DIR));
+    return (requirement.match(/REQ-\d+/g) ?? []).some(req => {
+        const plan = plans.find(file => file.startsWith(`${req}-`) && file.endsWith(".md"));
+        const status = plan ? readStatus(path.join(PROJECT_ROOT, PLANS_DIR, plan)) : null;
+        const index = (STATUSES as readonly string[]).indexOf(status ?? "");
+        return index !== -1 && index < STATUSES.indexOf("Implemented");
+    });
+}
+
 function checkMapping(cases: TestCase[]): void {
     const tests = listTaggedTests();
     const ids = new Set<string>();
     const covered = new Set<string>();
-    for (const { id, spec, title, suite } of cases) {
+    for (const testCase of cases) {
+        const { id, spec, title, suite, requirement } = testCase;
         const key = testKey(spec, title, suite);
         if (ids.has(id)) issues.push(`${id} is used more than once`);
         if (covered.has(key)) issues.push(`${id}: test already covered by another test case: ${key}`);
-        if (!tests.has(key)) issues.push(`${id}: no such test in the code: ${key}`);
+        if (!tests.has(key)) {
+            testCase.planned = isPlanned(requirement);
+            if (!testCase.planned) issues.push(`${id}: no such test in the code: ${key}`);
+        }
         ids.add(id);
         covered.add(key);
     }
@@ -118,7 +136,7 @@ function toWorkbook({ title, notes, cases }: Area): Buffer {
         name: title,
         notes: notes.map(toText),
         header: [...LIST_COLUMNS, ...RESULT_COLUMNS, "Suite", "Requirement", "Automated by"],
-        rows: cases.map(c => [c.id, c.summary, c.steps, c.data, c.expected, ...RESULT_COLUMNS.map(() => ""), c.suite, c.requirement, `${c.spec} > ${c.title}`].map(toText)),
+        rows: cases.map(c => [c.id, c.summary, c.steps, c.data, c.expected, ...RESULT_COLUMNS.map(() => ""), c.suite, c.requirement, c.planned ? "Planned" : `${c.spec} > ${c.title}`].map(toText)),
         widths: [18, 28, 50, 40, 55, 30, 11, 14, 12, 12, 24, 40],
     });
 }
@@ -213,5 +231,6 @@ if (issues.length > 0) {
         fs.writeFileSync(path.join(OUTPUT_DIR, name), content);
         console.log(`Wrote ${path.relative(PROJECT_ROOT, path.join(OUTPUT_DIR, name))}`);
     }
-    console.log(`${allCases.length} test cases, all matching the tagged tests`);
+    const planned = allCases.filter(c => c.planned).map(c => c.id);
+    console.log(`${allCases.length} test cases, ${planned.length === 0 ? "all matching the tagged tests" : `planned (no test yet): ${planned.join(", ")}`}`);
 }

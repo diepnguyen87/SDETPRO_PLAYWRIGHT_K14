@@ -246,6 +246,9 @@ function planAssertion(name: string, plan: string, check: (planPath: string) => 
     return { name, check: async () => (fs.existsSync(absolute(plan)) ? check(absolute(plan)) : "plan not written") };
 }
 
+// The folders /write-plan may edit
+const WRITE_PLAN_PREFIXES = ["implementation-plans/", "knowledge-base/test-cases/"];
+
 function draftPlanAssertions(context: ScenarioContext, plan: string): Assertion[] {
     return [
         planAssertion(`${plan} exists`, plan, () => true),
@@ -254,7 +257,17 @@ function draftPlanAssertions(context: ScenarioContext, plan: string): Assertion[
             return status === "Draft" || `Status is ${status ?? "missing"}`;
         }),
         { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", plan]) },
-        onlyChanged(context, ["implementation-plans/"], "implementation-plans/"),
+        {
+            name: "test cases of the requirement are written",
+            check: async () => {
+                const req = /REQ-\d+/.exec(plan)![0];
+                const row = new RegExp(`^\\| TC-[A-Z-]+-\\d+ \\|.*\\| ${req} \\(`, "m");
+                const files = fs.readdirSync(absolute("knowledge-base/test-cases")).filter(file => file !== "_TEMPLATE.md");
+                return files.some(file => row.test(fs.readFileSync(absolute(`knowledge-base/test-cases/${file}`), "utf8"))) || `no Automation Mapping row cites ${req}`;
+            },
+        },
+        { name: "testcases:export passes", check: () => yarnPasses(["testcases:export"]) },
+        onlyChanged(context, WRITE_PLAN_PREFIXES, WRITE_PLAN_PREFIXES.join(", ")),
     ];
 }
 
@@ -419,7 +432,7 @@ export const SCENARIOS: Scenario[] = [
         estimatedCostUsd: 1.2,
         maxTurns: 80,
         tools: () => skillTools("write-plan"),
-        allowedPrefixes: ["implementation-plans/"],
+        allowedPrefixes: WRITE_PLAN_PREFIXES,
         prepare: () => prepareRequirement(REQUIREMENT_FIXTURE, REQUIREMENT, PLAN),
         prompt: () => `/write-plan ${REQUIREMENT}`,
         assertions: context => draftPlanAssertions(context, PLAN),
@@ -431,7 +444,7 @@ export const SCENARIOS: Scenario[] = [
         estimatedCostUsd: 0.8,
         maxTurns: 80,
         tools: () => skillTools("write-plan"),
-        allowedPrefixes: ["implementation-plans/"],
+        allowedPrefixes: WRITE_PLAN_PREFIXES,
         prepare: () => prepareRequirement(REQ_902_FIXTURE, REQ_902_REQUIREMENT, REQ_902_PLAN),
         prompt: () => `/write-plan ${REQ_902_REQUIREMENT}`,
         assertions: context => [

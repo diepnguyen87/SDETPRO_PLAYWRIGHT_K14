@@ -200,13 +200,14 @@ export class Runner {
         return { claude, detail: `${claude.turns} turns, $${claude.costUsd?.toFixed(2)}` };
     }
 
-    // tsc, arch-check, scope-check and --list, each logged as its own stage
+    // tsc, arch-check, scope-check, --list and testcases:export, each logged as its own stage
     async gates(planPath: string): Promise<void> {
         const gates: Array<[string, string[]]> = [
             ["gate: tsc", ["tsc", "--noEmit"]],
             ["gate: check-arch", ["harness:check-arch"]],
             ["gate: check-scope", ["harness:check-scope", planPath]],
             ["gate: --list", ["playwright", "test", "--list", "--config=playwright.config.web.js"]],
+            ["gate: testcases:export", ["testcases:export"]],
         ];
         for (const [name, args] of gates) {
             await this.stage(name, async () => {
