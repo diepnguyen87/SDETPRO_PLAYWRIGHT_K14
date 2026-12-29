@@ -19,26 +19,33 @@ test(`${TAG.regression} | Login with invalid credentials`, async ({ page }, test
     await page.goto('/login');
     const loginTestFlow = new LoginTestFlow(page, testInfo);
     await loginTestFlow.login(loginData.invalidUser.email, loginData.invalidUser.password);
-    await loginTestFlow.verifyLoginFailedWithSummaryError();
+    await loginTestFlow.verifyLoginFailedWithSummaryError(loginData.invalidUser.errorMessage);
+});
+
+test(`${TAG.regression} | Login with wrong password`, async ({ page }, testInfo) => {
+    await page.goto('/login');
+    const loginTestFlow = new LoginTestFlow(page, testInfo);
+    await loginTestFlow.login(loginData.wrongPassword.email, loginData.wrongPassword.password);
+    await loginTestFlow.verifyLoginFailedWithSummaryError(loginData.wrongPassword.errorMessage);
 });
 
 test(`${TAG.regression} | Login with empty email`, async ({ page }, testInfo) => {
     await page.goto('/login');
     const loginTestFlow = new LoginTestFlow(page, testInfo);
     await loginTestFlow.login(loginData.emptyEmail.email, loginData.emptyEmail.password);
-    await loginTestFlow.verifyLoginFailedWithSummaryError();
+    await loginTestFlow.verifyLoginFailedWithSummaryError(loginData.emptyEmail.errorMessage);
 });
 
 test(`${TAG.regression} | Login with empty password`, async ({ page }, testInfo) => {
     await page.goto('/login');
     const loginTestFlow = new LoginTestFlow(page, testInfo);
     await loginTestFlow.login(loginData.emptyPassword.email, loginData.emptyPassword.password);
-    await loginTestFlow.verifyLoginFailedWithSummaryError();
+    await loginTestFlow.verifyLoginFailedWithSummaryError(loginData.emptyPassword.errorMessage);
 });
 
 test(`${TAG.regression} | Login with invalid email format`, async ({ page }, testInfo) => {
     await page.goto('/login');
     const loginTestFlow = new LoginTestFlow(page, testInfo);
     await loginTestFlow.login(loginData.invalidEmailFormat.email, loginData.invalidEmailFormat.password);
-    await loginTestFlow.verifyLoginFailedWithEmailValidationError();
+    await loginTestFlow.verifyLoginFailedWithEmailValidationError(loginData.invalidEmailFormat.errorMessage);
 });

@@ -1,18 +1,28 @@
 {
     "invalidUser": {
+        "email": "invalid_email@test.com",
+        "password": "wrongpassword",
+        "errorMessage": "No customer account found"
+    },
+    "wrongPassword": {
         "email": "invalid@test.com",
-        "password": "wrongpassword"
+        "password": "wrongpassword",
+        "errorMessage": "The credentials provided are incorrect"
     },
     "emptyEmail": {
         "email": "",
-        "password": "validpassword"
+        "password": "validpassword",
+        "errorMessage": "No customer account found"
     },
     "emptyPassword": {
         "email": "diepniit.nguyenhong@gmail.com",
-        "password": ""
+        "password": "",
+        "errorMessage": "The credentials provided are incorrect"
     },
     "invalidEmailFormat": {
         "email": "notaemail@g",
-        "password": ""
-    }
+        "password": "",
+        "errorMessage": "Please enter a valid email address."
+    },
+    "loginFailedMessage": "Login was unsuccessful. Please correct the errors and try again."
 }

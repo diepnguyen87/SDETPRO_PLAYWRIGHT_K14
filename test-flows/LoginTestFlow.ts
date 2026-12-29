@@ -2,6 +2,7 @@ import { Page, TestInfo, expect } from "@playwright/test";
 import LoginPage from "../models/pages/LoginPage.js";
 import HomePage from "../models/pages/HomePage.js";
 import BaseFlow from "./BaseFlow.js";
+import { testData } from "../test-data/TestDataProvider.js";
 
 export default class LoginTestFlow extends BaseFlow {
 
@@ -23,21 +24,22 @@ export default class LoginTestFlow extends BaseFlow {
         expect(loginAccount).toContain(email);
     }
 
-    public async verifyLoginFailedWithSummaryError(): Promise<void> {
+    public async verifyLoginFailedWithSummaryError(expectedMessage: string): Promise<void> {
         await expect(this.page).toHaveURL('/login');
         const loginPage = new LoginPage(this.page, this.testInfo);
         const loginComp = loginPage.loginComp();
         const summaryError = await loginComp.getSummaryError();
         expect(summaryError).not.toBeNull();
-        expect(summaryError!.trim()).not.toBe('');
+        expect(summaryError).toContain(testData.login.loginFailedMessage);
+        expect(summaryError).toContain(expectedMessage);
     }
 
-    public async verifyLoginFailedWithEmailValidationError(): Promise<void> {
+    public async verifyLoginFailedWithEmailValidationError(expectedMessage: string): Promise<void> {
         await expect(this.page).toHaveURL('/login');
         const loginPage = new LoginPage(this.page, this.testInfo);
         const loginComp = loginPage.loginComp();
         const emailValidationError = await loginComp.getEmailValidationError();
         expect(emailValidationError).not.toBeNull();
-        expect(emailValidationError!.trim()).not.toBe('');
+        expect(emailValidationError!.trim()).toBe(expectedMessage);
     }
 }
