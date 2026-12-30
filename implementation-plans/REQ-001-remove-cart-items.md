@@ -1,6 +1,6 @@
 # Implementation Plan: Remove One or Multiple Items from the Shopping Cart
 
-Status: Accepted
+Status: Awaiting Human Code Review
 Requirement: knowledge-base/requirements/REQ-001-remove-cart-items.md
 
 ## Objective
