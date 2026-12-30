@@ -124,6 +124,8 @@ Design: `implementation-plans/agent-harness.md`.
 
 Gates = `tsc`, `check-arch`, `check-scope`, `--list`, last cited test passed. Logs go to `harness-results/agent-<stage>/` (gitignored).
 
+**PR gate** (`.github/workflows/pr-gate.yml`): a pull request to `main` changes exactly one REQ plan and is checked by `gates`, `tests` (Smoke + Regression, healing off) and `accepted` (red until the human sets `Accepted` on the branch). Harness and docs changes still go straight to `main`.
+
 ### Gate tools
 
 - `yarn harness:check-arch [files...] [--all]` — machine rules: R1 CSS/XPath action/read/`.all()`/`expect()` outside `withHealing()` · R2 CSS/XPath `Locator` getter · R3 `this.page.*()` in flows · R4 non-`goto` page API in specs · R4b page/component instances in specs · R5 `waitForTimeout` · R6 `test` not from `base.ts` · R7 data not via `TestDataProvider` · R8 `test.only` · R9 tags not from `TAG` · R10 page not in `pages.json`. Default: `.ts` changed vs `HEAD`; only new violations fail (baseline `harness/checks/arch-baseline.json`, updated only by a human).

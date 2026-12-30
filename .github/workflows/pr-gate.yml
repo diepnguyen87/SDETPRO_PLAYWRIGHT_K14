@@ -1,0 +1,200 @@
+name: PR Gate
+run-name: "PR #${{ github.event.pull_request.number }}: ${{ github.event.pull_request.title }}"
+
+# Gate for a pull request that implements one REQ plan. Three independent checks: gates, tests, accepted.
+# No job depends on another: a skipped job would count as passed in branch protection.
+on:
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: gates
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+
+    steps:
+      # Full history: check-scope needs the commit where the branch left main
+      - name: Checkout source code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Find the plan
+        id: plan
+        shell: bash
+        run: |
+          plans="$(git diff --name-only --no-renames --diff-filter=AM "origin/$GITHUB_BASE_REF...HEAD" -- 'implementation-plans/REQ-*.md')"
+          count="$(printf '%s' "$plans" | grep -c . || true)"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::A pull request must add or change exactly one implementation-plans/REQ-*.md, found $count"
+            printf '%s\n' "$plans"
+            exit 1
+          fi
+          echo "path=$plans" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Yarn cache
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      # Each gate runs even when an earlier one failed, so one run shows every problem
+      - name: tsc
+        run: yarn tsc --noEmit
+
+      - name: check-plan
+        if: success() || failure()
+        env:
+          PLAN: ${{ steps.plan.outputs.path }}
+        run: yarn harness:check-plan "$PLAN"
+
+      - name: check-arch
+        if: success() || failure()
+        run: yarn harness:check-arch --all
+
+      - name: check-scope
+        if: success() || failure()
+        env:
+          PLAN: ${{ steps.plan.outputs.path }}
+        run: yarn harness:check-scope "$PLAN" --base "origin/$GITHUB_BASE_REF"
+
+      - name: harness:test
+        if: success() || failure()
+        run: yarn harness:test
+
+  tests:
+    name: tests
+    runs-on: ubuntu-26.04
+    environment: SIT
+    timeout-minutes: 30
+
+    env:
+      TEST_ENV: sit
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Setup Yarn cache
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: yarn
+
+      - name: Install dependencies
+        run: yarn install --immutable
+
+      - name: Install Playwright browser
+        run: yarn playwright install --with-deps chromium
+
+      # The repository is public, so its logs are too, and a Playwright error can print a typed password:
+      # GitHub masks only whole secrets, so mask every credential and key inside the env files
+      - name: Create env files
+        shell: bash
+        env:
+          SHARED_ENV: ${{ secrets.ENV_FILE_BASE64 }}
+          SIT_ENV: ${{ secrets.ENV_FILE_BASE64_SIT }}
+        run: |
+          if [ -z "$SHARED_ENV" ] || [ -z "$SIT_ENV" ]; then
+            echo "::error::Missing secret ENV_FILE_BASE64 or ENV_FILE_BASE64_SIT"
+            exit 1
+          fi
+          echo "$SHARED_ENV" | base64 -d > .env
+          echo "$SIT_ENV" | base64 -d > .env.sit
+          node <<'EOF'
+          const fs = require("node:fs");
+          const { parseEnv } = require("node:util");
+          const values = [".env", ".env.sit"]
+              .flatMap(file => Object.entries(parseEnv(fs.readFileSync(file, "utf8"))))
+              .filter(([key, value]) => /^(LOGIN|REGISTER)_|KEY|PASSWORD|TOKEN|SECRET/.test(key) && value.length >= 4)
+              .flatMap(([, value]) => [value, JSON.stringify(value).slice(1, -1), encodeURIComponent(value)]);
+          const escape = value => value.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
+          for (const value of new Set(values)) console.log(`::add-mask::${escape(value)}`);
+          EOF
+
+      - name: playwright --list
+        run: yarn playwright test --list --config=playwright.config.web.js
+
+      - name: testcases:export
+        run: yarn testcases:export
+
+      # Self-healing off: a broken locator must fail here, not get patched
+      - name: Run Smoke and Regression
+        run: yarn harness:run-tests tests/web/ --grep "@Smoke|@Regression"
+
+      # harness:run-tests passes when tests are skipped, e.g. the login tests without credentials
+      - name: No skipped test
+        shell: bash
+        run: |
+          node <<'EOF'
+          const fs = require("node:fs");
+          const folder = "harness-results/tests/";
+          const file = fs.readdirSync(folder).filter(name => name.endsWith(".json") && !name.endsWith(".playwright.json")).sort().pop();
+          const { passed, failed, skipped, tests } = JSON.parse(fs.readFileSync(folder + file, "utf8"));
+          console.log(`${passed} passed, ${failed} failed, ${skipped} skipped`);
+          if (passed === 0 || skipped > 0) {
+              for (const test of tests.filter(({ status }) => status === "skipped")) console.log(`skipped: ${test.title}`);
+              console.log("::error::Every test must run and pass on a pull request");
+              process.exitCode = 1;
+          }
+          EOF
+
+  # Red until the human sets "Status: Accepted" in the plan on the pull request branch
+  accepted:
+    name: accepted
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Plan is Accepted
+        shell: bash
+        run: |
+          plans="$(git diff --name-only --no-renames --diff-filter=AM "origin/$GITHUB_BASE_REF...HEAD" -- 'implementation-plans/REQ-*.md')"
+          count="$(printf '%s' "$plans" | grep -c . || true)"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::A pull request must add or change exactly one implementation-plans/REQ-*.md, found $count"
+            exit 1
+          fi
+          status="$(sed -n 's/^Status:[[:space:]]*//p' "$plans" | head -n 1 | sed 's/[[:space:]]*$//')"
+          echo "$plans: $status"
+          if [ "$status" != "Accepted" ]; then
+            echo "::error file=$plans::Waiting for the human: Status is \"$status\", not \"Accepted\""
+            exit 1
+          fi
