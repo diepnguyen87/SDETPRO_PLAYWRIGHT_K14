@@ -1,8 +1,9 @@
-// Checks which changed files scope-check accepts for a plan's Relevant Files and Files Read. Run by yarn harness:test.
+// Checks which changed files scope-check finds (vs HEAD and --base) and accepts for a plan. Run by yarn harness:test.
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { outOfScope } from "./scope-check.js";
+import { changedPaths, outOfScope } from "./scope-check.js";
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "scope-check-"));
 let failures = 0;
@@ -28,6 +29,43 @@ try {
     fs.writeFileSync(readPlan, "# Scope\n\n## Relevant Files\n\n- models/other/\n\n## Files Read\n\n- models/ai/Read.ts\n- models/read/\n");
     const readOnly = outOfScope(readPlan, ["models/ai/Read.ts", "models/read/x.ts", "models/other/x.ts"]);
     record("scope: Files Read only", same(readOnly, ["models/ai/Read.ts", "models/read/x.ts"]), `got ${JSON.stringify(readOnly)}`);
+
+    // --base: a branch with committed changes, while main got a newer commit
+    const root = path.join(TMP, "repo");
+    fs.mkdirSync(root);
+    const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=scope-check", "-c", "user.email=scope-check@example.invalid", "-c", "commit.gpgsign=false", ...args], { encoding: "utf8" });
+    const write = (file: string, content = `${file}\n`) => fs.writeFileSync(path.join(root, file), content);
+    const commit = (message: string) => { git("add", "-A"); git("commit", "-q", "-m", message); };
+    git("init", "-q", "-b", "main");
+    for (const file of ["edited.ts", "deleted.ts", "moved.ts"]) write(file);
+    commit("base");
+    git("checkout", "-q", "-b", "feature");
+    write("edited.ts", "changed\n");
+    write("added.ts");
+    fs.rmSync(path.join(root, "deleted.ts"));
+    git("mv", "moved.ts", "renamed.ts");
+    commit("feature");
+    git("checkout", "-q", "main");
+    write("main-only.ts");
+    commit("newer main");
+    git("checkout", "-q", "feature");
+
+    const committed = ["added.ts", "deleted.ts", "edited.ts", "moved.ts", "renamed.ts"];
+    const vsHead = changedPaths(undefined, root);
+    record("changed: vs HEAD sees no committed change", same(vsHead, []), `got ${JSON.stringify(vsHead)}`);
+    const vsMain = changedPaths("main", root);
+    record("changed: --base sees every committed change, not newer commits of main", same(vsMain, committed), `got ${JSON.stringify(vsMain)}`);
+    write("untracked.ts");
+    write("added.ts", "edited after the commit\n");
+    const withDirty = changedPaths("main", root);
+    record("changed: --base also sees uncommitted and untracked files", same(withDirty, [...committed, "untracked.ts"]), `got ${JSON.stringify(withDirty)}`);
+    let unknown = "no error";
+    try {
+        changedPaths("no-such-rev", root);
+    } catch (error) {
+        unknown = String(error);
+    }
+    record("changed: an unknown --base fails instead of finding nothing", unknown.includes("no-such-rev"), unknown);
 } finally {
     fs.rmSync(TMP, { recursive: true, force: true });
 }
