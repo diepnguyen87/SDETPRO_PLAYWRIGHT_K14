@@ -1,13 +1,13 @@
 ---
 name: write-plan
 description: Turn a requirement in knowledge-base/requirements/REQ-<nnn>-<slug>.md into an implementation plan in implementation-plans/ following the plan template, without editing code. Use when asked to analyse a requirement or write/propose an implementation plan for it.
-allowed-tools: Read, Grep, Glob, Edit(implementation-plans/**), Edit(knowledge-base/test-cases/**), Bash(yarn harness:check-req *), Bash(yarn harness:check-plan *), Bash(yarn testcases:export), Bash(git log:*), mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_close
+allowed-tools: Read, Grep, Glob, Edit(implementation-plans/**), Bash(yarn harness:check-req *), Bash(yarn harness:check-plan *), Bash(git log:*), mcp__playwright__browser_navigate, mcp__playwright__browser_snapshot, mcp__playwright__browser_close
 ---
 
 # Write an Implementation Plan from a Requirement
 
 Input: a requirement path, e.g. `knowledge-base/requirements/REQ-001-remove-cart-items.md`.
-Output: `implementation-plans/REQ-<nnn>-<slug>.md` (same base name as the requirement), `Status: Draft`, and the manual test cases in `knowledge-base/test-cases/<area>.md`.
+Output: `implementation-plans/REQ-<nnn>-<slug>.md` (same base name as the requirement), `Status: Draft`. The manual test cases are written later by `/write-testcase`.
 
 This skill may run headless (`claude -p`). **Never stop to ask the user.** Record anything you cannot decide from the requirement or the code as an Open Question.
 
@@ -47,18 +47,10 @@ Copy `implementation-plans/_TEMPLATE.md` to `implementation-plans/REQ-<nnn>-<slu
 - *Relevant Files*: every file the plan changes, new files marked `(new)`, files the plan removes marked `(deleted)` (a single file, never a folder).
 - *Files Read*: every file or folder (`folder/`) read for the design but not changed, including the requirement, as `- path`, no markers, never also covered by Relevant Files. Omit the section when there is nothing to list.
 
-Write **only** this plan file and the test cases of section 7. Do not edit code, test data, config or other plans.
+Write **only** this plan file. Do not edit code, test data, test cases, config or other plans.
 
-## 7. Write the test cases
-Only when the plan adds or changes a test in `tests/web/`; skip this section otherwise. The plan itself gets no test case section.
-- File: `knowledge-base/test-cases/<area>.md` (`Area:` of the requirement). Follow the rules and format in `knowledge-base/test-cases/_TEMPLATE.md`; create the file from it when the area has none.
-- One row per planned test in both tables. New ids continue after the highest one in the file. `Spec`, `Test title` and `Suite` are the planned ones; `Requirement` is `REQ-<nnn> (<AC/E ids>)`.
-- A planned change to an existing test updates its row and keeps its id.
-- When a `Draft` plan is rewritten, reuse and update the rows it added before; never add a second row for the same test.
-- List the file in the plan's *Relevant Files* **without** `(new)`: it already exists when the plan is checked.
+## 7. Validate
+Run `yarn harness:check-plan <plan>` and fix the plan until it passes.
 
-## 8. Validate
-Run `yarn harness:check-plan <plan>` and, when test cases were written, `yarn testcases:export` (tests not in the code yet are exported as `Planned`). Fix the plan and the test cases until both pass.
-
-## 9. Report
-Plan path, test case ids, number of ids traced to a test vs `Not automated`, and the Open Questions.
+## 8. Report
+Plan path, number of ids traced to a test vs `Not automated`, and the Open Questions.

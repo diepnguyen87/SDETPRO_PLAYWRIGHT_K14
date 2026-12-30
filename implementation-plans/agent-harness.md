@@ -40,7 +40,7 @@ Requirement ─► [1] Claude: analyse → implementation plan
   VERIFICATION`, severity, file, problem, action, requirement ids); remains a standalone tool. `--mode code` comes in B3.
 - **A4 Revision + runner (done):** `/revise-plan` step that answers every finding (accepted / rejected + reason) in `## Review Resolution`;
   `yarn agent:plan requirements/<file>.md` = `claude -p` (/write-plan) → plan-check → review.ts → `claude -p` (/revise-plan) → plan-check →
-  `Status: Awaiting Human Review`, then stop. CLI via child process (no new dependency).
+  `claude -p` (/write-testcase) → plan-check → testcases:export → `Status: Awaiting Human Review`, then stop. CLI via child process (no new dependency).
 
 ## Slice B — Stages 4–6 (implement → OpenAI code review → revision → human)
 

@@ -1,10 +1,10 @@
-// Harness runner for pipeline stages 1–3: requirement → plan → OpenAI review → revision → human review.
+// Harness runner for pipeline stages 1–3: requirement → plan → OpenAI review → revision → test cases → human review.
 //   yarn agent:plan knowledge-base/requirements/REQ-<nnn>-<slug>.md
 //   yarn agent:plan --revise implementation-plans/REQ-<nnn>-<slug>.md   (after Status: Changes Requested)
 import fs from "node:fs";
 import path from "node:path";
 import { PROJECT_ROOT } from "../checks/markdown.js";
-import { PLANS_DIR, REVIEW_DIR, Runner, StageFailure, changedOutsidePrefixes, readStatus, runCommand, setStatus } from "./runner.js";
+import { PLANS_DIR, REVIEW_DIR, Runner, StageFailure, changedOutsidePrefixes, readStatus, runCommand, setStatus, skillTools } from "./runner.js";
 
 const RUN_LOG_DIR = path.join("harness-results", "agent-plan");
 // Claude stages may only change files under these folders
@@ -13,16 +13,16 @@ const ALLOWED_CHANGE_PREFIXES = [`${PLANS_DIR}/`, `${REVIEW_DIR}/`, `${TEST_CASE
 
 const WRITE_PLAN_TOOLS = [
     "Skill", "Read", "Grep", "Glob",
-    `Edit(${PLANS_DIR}/**)`, `Edit(${TEST_CASES_DIR}/**)`,
-    "Bash(yarn harness:check-req *)", "Bash(yarn harness:check-plan *)", "Bash(yarn testcases:export)", "Bash(git log *)",
+    `Edit(${PLANS_DIR}/**)`,
+    "Bash(yarn harness:check-req *)", "Bash(yarn harness:check-plan *)", "Bash(git log *)",
     "mcp__playwright__browser_navigate", "mcp__playwright__browser_snapshot", "mcp__playwright__browser_close",
 ];
 const REVISE_PLAN_TOOLS = [
     "Skill", "Read", "Grep", "Glob",
-    `Edit(${PLANS_DIR}/**)`, `Edit(${TEST_CASES_DIR}/**)`,
-    "Bash(yarn harness:check-plan *)", "Bash(yarn testcases:export)",
+    `Edit(${PLANS_DIR}/**)`,
+    "Bash(yarn harness:check-plan *)",
 ];
-const MAX_TURNS = { writePlan: 80, revisePlan: 60 };
+const MAX_TURNS = { writePlan: 80, revisePlan: 60, writeTestcase: 60 };
 
 function newRunner(mode: "full" | "revise", input: string, plan: string): Runner {
     return new Runner(RUN_LOG_DIR, mode, input, plan, changedOutsidePrefixes(ALLOWED_CHANGE_PREFIXES), ALLOWED_CHANGE_PREFIXES.join(", "));
@@ -32,13 +32,11 @@ async function revise(runner: Runner, plan: string): Promise<void> {
     await runner.stage("revise-plan (claude -p)", () => runner.claude(`/revise-plan ${plan}`, REVISE_PLAN_TOOLS, MAX_TURNS.revisePlan));
     await runner.stage("check-plan", () => runner.check("harness:check-plan", plan));
     await runner.stage("status is Awaiting Human Review", async () => runner.expectStatus(plan, "Awaiting Human Review"));
-    // The human reviews the exported test cases together with the plan
-    await runner.stage("testcases:export", async () => {
-        const result = await runCommand("yarn", ["testcases:export"]);
-        const output = (result.stdout + result.stderr).trim();
-        if (result.code !== 0) throw new StageFailure(`testcases:export failed:\n${output}`);
-        return { detail: output.split("\n").pop() };
-    });
+    // Test cases are written once the plan is final; the human reviews them together with the plan
+    await runner.stage("write-testcase (claude -p)", () => runner.claude(`/write-testcase ${plan}`, skillTools("write-testcase"), MAX_TURNS.writeTestcase));
+    await runner.stage("check-plan", () => runner.check("harness:check-plan", plan));
+    await runner.stage("status is Awaiting Human Review", async () => runner.expectStatus(plan, "Awaiting Human Review"));
+    await runner.exportTestCases();
 }
 
 async function fullRun(requirement: string): Promise<void> {

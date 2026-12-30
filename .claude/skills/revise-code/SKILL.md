@@ -44,7 +44,7 @@ Same rules as `/implement-plan` sections 3 and 6:
 - Only files in the plan's Relevant Files. A fix needed outside them, in the self-healing pipeline, in `harness/` or in `.claude/`
   → do not make it; reject the finding / decline the note with that reason, or record `Blocked:` if the code cannot be accepted without it.
 - When a fix changes the steps, expected result or title of a test, update its row in the `knowledge-base/test-cases/` file listed in
-  Relevant Files and run `yarn testcases:export` until it passes.
+  Relevant Files (checked in section 8).
 - No refactoring beyond the finding or note.
 
 ## 6. Gates and tests
@@ -90,6 +90,11 @@ OpenAI code review: APPROVE, 0 findings. 6 Day25 tests passed.
 All gates and tests pass → set `Status: Awaiting Human Code Review` and run `yarn harness:check-plan <plan>`, fixing the plan until it passes.
 Still failing after 3 rounds → keep the status, add `Blocked:` to Implementation Notes. Never commit and never revert files.
 
-## 8. Report
+## 8. Check the test cases
+When Relevant Files list a `knowledge-base/test-cases/` file, always run `yarn testcases:export` as the last step, even if no code
+changed: nothing checked it since `/implement-plan`. On a mismatch correct the test case rows to the final tests, not the code, and rerun
+until it passes. A mismatch outside this plan's rows → leave it and report it.
+
+## 9. Report
 Counts of Accepted / Rejected findings (or Done / Declined notes), the commit message, the files changed, gate and test results, and anything the human
 should look at closely.

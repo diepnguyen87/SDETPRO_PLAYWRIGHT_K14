@@ -68,6 +68,8 @@ async function revise(runner: Runner, plan: string): Promise<void> {
     await runner.gates(plan);
     await citedTestsPassed(runner, plan);
     await runner.stage("check-plan", () => runner.check("harness:check-plan", plan));
+    // Last step only: /revise-code has already fixed the test cases that differ from the final tests
+    await runner.exportTestCases();
 }
 
 async function fullRun(plan: string): Promise<void> {

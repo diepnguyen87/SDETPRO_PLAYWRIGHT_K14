@@ -200,23 +200,26 @@ export class Runner {
         return { claude, detail: `${claude.turns} turns, $${claude.costUsd?.toFixed(2)}` };
     }
 
-    // tsc, arch-check, scope-check, --list and testcases:export, each logged as its own stage
+    // tsc, arch-check, scope-check and --list, each logged as its own stage
     async gates(planPath: string): Promise<void> {
-        const gates: Array<[string, string[]]> = [
-            ["gate: tsc", ["tsc", "--noEmit"]],
-            ["gate: check-arch", ["harness:check-arch"]],
-            ["gate: check-scope", ["harness:check-scope", planPath]],
-            ["gate: --list", ["playwright", "test", "--list", "--config=playwright.config.web.js"]],
-            ["gate: testcases:export", ["testcases:export"]],
-        ];
-        for (const [name, args] of gates) {
-            await this.stage(name, async () => {
-                const result = await runCommand("yarn", args);
-                const output = (result.stdout + result.stderr).trim();
-                if (result.code !== 0) throw new StageFailure(`yarn ${args.join(" ")} failed:\n${output.slice(-2000)}`);
-                return { detail: output.split("\n").pop() };
-            });
-        }
+        await this.yarnStage("gate: tsc", ["tsc", "--noEmit"]);
+        await this.yarnStage("gate: check-arch", ["harness:check-arch"]);
+        await this.yarnStage("gate: check-scope", ["harness:check-scope", planPath]);
+        await this.yarnStage("gate: --list", ["playwright", "test", "--list", "--config=playwright.config.web.js"]);
+    }
+
+    // Checks the manual test cases and writes the files the human reviews
+    async exportTestCases(): Promise<void> {
+        await this.yarnStage("testcases:export", ["testcases:export"]);
+    }
+
+    private async yarnStage(name: string, args: string[]): Promise<void> {
+        await this.stage(name, async () => {
+            const result = await runCommand("yarn", args);
+            const output = (result.stdout + result.stderr).trim();
+            if (result.code !== 0) throw new StageFailure(`yarn ${args.join(" ")} failed:\n${output.slice(-2000)}`);
+            return { detail: output.split("\n").pop() };
+        });
     }
 
     expectStatus(planPath: string, expected: string): void {

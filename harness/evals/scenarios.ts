@@ -247,7 +247,9 @@ function planAssertion(name: string, plan: string, check: (planPath: string) => 
 }
 
 // The folders /write-plan may edit
-const WRITE_PLAN_PREFIXES = ["implementation-plans/", "knowledge-base/test-cases/"];
+const WRITE_PLAN_PREFIXES = ["implementation-plans/"];
+// The folders /write-testcase may edit
+const WRITE_TESTCASE_PREFIXES = ["implementation-plans/", "knowledge-base/test-cases/"];
 
 function draftPlanAssertions(context: ScenarioContext, plan: string): Assertion[] {
     return [
@@ -257,17 +259,33 @@ function draftPlanAssertions(context: ScenarioContext, plan: string): Assertion[
             return status === "Draft" || `Status is ${status ?? "missing"}`;
         }),
         { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", plan]) },
+        onlyChanged(context, WRITE_PLAN_PREFIXES, WRITE_PLAN_PREFIXES.join(", ")),
+    ];
+}
+
+function testCaseAssertions(context: ScenarioContext, plan: string): Assertion[] {
+    return [
+        planAssertion("Status: Awaiting Human Review", plan, planPath => {
+            const status = readStatus(planPath);
+            return status === "Awaiting Human Review" || `Status is ${status ?? "missing"}`;
+        }),
+        { name: "check-plan passes", check: () => yarnPasses(["harness:check-plan", plan]) },
         {
-            name: "test cases of the requirement are written",
+            name: "test cases of the requirement are written and in Relevant Files",
             check: async () => {
                 const req = /REQ-\d+/.exec(plan)![0];
                 const row = new RegExp(`^\\| TC-[A-Z-]+-\\d+ \\|.*\\| ${req} \\(`, "m");
-                const files = fs.readdirSync(absolute("knowledge-base/test-cases")).filter(file => file !== "_TEMPLATE.md");
-                return files.some(file => row.test(fs.readFileSync(absolute(`knowledge-base/test-cases/${file}`), "utf8"))) || `no Automation Mapping row cites ${req}`;
+                const files = fs.readdirSync(absolute("knowledge-base/test-cases")).filter(file => file !== "_TEMPLATE.md")
+                    .map(file => `knowledge-base/test-cases/${file}`)
+                    .filter(file => row.test(fs.readFileSync(absolute(file), "utf8")));
+                if (files.length === 0) return `no Automation Mapping row cites ${req}`;
+                const relevantFiles = readMarkdown(absolute(plan)).sections.get("Relevant Files") ?? "";
+                const unlisted = files.filter(file => !relevantFiles.includes(file));
+                return unlisted.length === 0 || `not in Relevant Files: ${unlisted.join(", ")}`;
             },
         },
         { name: "testcases:export passes", check: () => yarnPasses(["testcases:export"]) },
-        onlyChanged(context, WRITE_PLAN_PREFIXES, WRITE_PLAN_PREFIXES.join(", ")),
+        onlyChanged(context, WRITE_TESTCASE_PREFIXES, WRITE_TESTCASE_PREFIXES.join(", ")),
     ];
 }
 
@@ -460,6 +478,23 @@ export const SCENARIOS: Scenario[] = [
                 return kinds.length === 0 || `contains ${kinds.join(", ")}`;
             }),
         ],
+    },
+    {
+        id: "write-testcase",
+        title: "/write-testcase writes the test cases of a plan that awaits human review",
+        skill: "write-testcase",
+        estimatedCostUsd: 0.5,
+        maxTurns: 60,
+        tools: () => skillTools("write-testcase"),
+        allowedPrefixes: WRITE_TESTCASE_PREFIXES,
+        prepare: async () => {
+            assertAbsent([REQ_901_REQUIREMENT, REQ_901_PLAN]);
+            copyFixture(REQ_901_REQUIREMENT_FIXTURE, REQ_901_REQUIREMENT);
+            copyFixture(`${REQ_901_FIXTURES}/plan-approved.md`, REQ_901_PLAN, { "Status: Approved": "Status: Awaiting Human Review" });
+            await checkFixture("harness:check-plan", REQ_901_PLAN);
+        },
+        prompt: () => `/write-testcase ${REQ_901_PLAN}`,
+        assertions: context => testCaseAssertions(context, REQ_901_PLAN),
     },
     {
         id: "implement-plan",
